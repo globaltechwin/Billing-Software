@@ -6,16 +6,11 @@ import { getCompanyContext } from "@/lib/company-context";
 export async function GET() {
   try {
     const ctx = await getCompanyContext();
-
     const userCompanies = await prisma.userCompany.findMany({
       where: { userId: ctx.userId },
-      include: {
-        company: true,
-        role: { select: { name: true } },
-      },
+      include: { company: true, role: { select: { name: true } } },
       orderBy: { createdAt: "asc" },
     });
-
     const companies = userCompanies.map((uc) => ({
       id: uc.companyId,
       companyName: uc.company.companyName,
@@ -24,14 +19,10 @@ export async function GET() {
       isActive: uc.company.isActive,
       isCurrent: uc.companyId === ctx.companyId,
     }));
-
     return NextResponse.json({ success: true, companies });
   } catch (error) {
     console.error("Company list error:", error);
-    return NextResponse.json(
-      { error: "Internal server error" },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
 }
 
@@ -100,6 +91,8 @@ export async function POST(request: NextRequest) {
           stateName,
           gstEnabled: gstEnabled ?? true,
           gstMode: "GST_VISIBLE",
+          // Enable custom GST rates by default for every newly created company.
+          allowCustomGstRate: true,
           createdByUserId: ctx.userId,
           isActive: true,
         },

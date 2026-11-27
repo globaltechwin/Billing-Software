@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getCurrentCompanyId, getCurrentUserId } from "@/lib/company-context";
+import { getUserCompanyPermissions } from "@/lib/user-company-permissions";
 
 export async function GET(
   request: NextRequest,
@@ -8,6 +9,9 @@ export async function GET(
 ) {
   try {
     const companyId = await getCurrentCompanyId();
+    const userId = await getCurrentUserId();
+    const permissions = await getUserCompanyPermissions(userId, companyId);
+    if (!permissions) return NextResponse.json({ error: "User is not assigned to this company" }, { status: 403 });
 
     const { id } = await params;
     const invoiceId = parseInt(id, 10);
@@ -38,6 +42,9 @@ export async function GET(
         { error: "Invoice not found" },
         { status: 404 }
       );
+    }
+    if (!permissions.canViewAllBills && invoice.createdByUserId !== userId) {
+      return NextResponse.json({ error: "You do not have permission to view this bill" }, { status: 403 });
     }
 
     let gstBreakup = null;
@@ -156,6 +163,15 @@ export async function PATCH(
 
     const body = await request.json();
     const { action, invoiceStatus, paymentStatus, remarks } = body;
+    const userId = await getCurrentUserId();
+    const permissions = await getUserCompanyPermissions(userId, companyId);
+    if (!permissions) return NextResponse.json({ error: "User is not assigned to this company" }, { status: 403 });
+    if ((invoiceStatus !== undefined || action === "restore" || remarks !== undefined) && !permissions.canEditBill) {
+      return NextResponse.json({ error: "You do not have permission to edit bills" }, { status: 403 });
+    }
+    if (paymentStatus !== undefined && !permissions.canSettleBill) {
+      return NextResponse.json({ error: "You do not have permission to settle bills" }, { status: 403 });
+    }
 
     const existing = await prisma.invoice.findFirst({
       where: { id: invoiceId, companyId },
@@ -208,6 +224,9 @@ export async function DELETE(
   try {
     const companyId = await getCurrentCompanyId();
     const userId = await getCurrentUserId();
+    const permissions = await getUserCompanyPermissions(userId, companyId);
+    if (!permissions) return NextResponse.json({ error: "User is not assigned to this company" }, { status: 403 });
+    if (!permissions.canEditBill) return NextResponse.json({ error: "You do not have permission to delete bills" }, { status: 403 });
     const { id } = await params;
     const invoiceId = parseInt(id, 10);
 

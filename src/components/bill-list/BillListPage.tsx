@@ -1,6 +1,8 @@
 "use client";
 
 import { useState, useEffect, useCallback, useMemo } from "react";
+import { useRouter } from "next/navigation";
+import { createPortal } from "react-dom";
 import {
   Search,
   Filter,
@@ -15,9 +17,12 @@ import {
   AlertTriangle,
   Download,
   RotateCcw,
+  Pencil,
 } from "lucide-react";
 import LastBillPanel from "./LastBillPanel";
 import InvoicePrintPreview from "@/components/billing/InvoicePrintPreview";
+import BillingA4PrintPreview from "@/components/billing/BillingA4PrintPreview";
+import BillingA5PrintPreview from "@/components/billing/BillingA5PrintPreview";
 
 interface InvoiceRow {
   id: number;
@@ -26,6 +31,7 @@ interface InvoiceRow {
   customerName: string;
   customerPhone: string;
   gstMode: string;
+  billFormat?: "INVOICE" | "A4_BILL" | "A5_BILL";
   paymentMode: string;
   subtotal: number;
   discountAmount: number;
@@ -92,6 +98,7 @@ function formatCurrency(val: number): string {
 }
 
 export default function BillListPage() {
+  const router = useRouter();
   const [invoices, setInvoices] = useState<InvoiceRow[]>([]);
   const [pagination, setPagination] = useState<Pagination>({
     page: 1,
@@ -115,8 +122,16 @@ export default function BillListPage() {
   const [showOnlyDues, setShowOnlyDues] = useState(false);
 
   const [printInvoiceId, setPrintInvoiceId] = useState<number | null>(null);
+  const [printBillFormat, setPrintBillFormat] = useState<"INVOICE" | "A4_BILL" | "A5_BILL">("INVOICE");
+
+  const openInvoicePrint = useCallback((invoiceId: number) => {
+    const row = invoices.find((invoice) => invoice.id === invoiceId);
+    setPrintBillFormat(row?.billFormat === "A4_BILL" || row?.billFormat === "A5_BILL" ? row.billFormat : "INVOICE");
+    setPrintInvoiceId(invoiceId);
+  }, [invoices]);
   const [viewInvoice, setViewInvoice] = useState<InvoiceRow | null>(null);
   const [actionMenuId, setActionMenuId] = useState<number | null>(null);
+  const [actionMenuPosition, setActionMenuPosition] = useState<{ top: number; left: number } | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<number | null>(null);
   const [deleteReason, setDeleteReason] = useState("");
   const [cancelConfirmId, setCancelConfirmId] = useState<number | null>(null);
@@ -452,7 +467,7 @@ export default function BillListPage() {
             <LastBillPanel
               billNo={lastInvoice.invoiceNumber}
               amount={lastInvoice.grandTotal}
-              onReprint={() => setPrintInvoiceId(lastInvoice.id)}
+              onReprint={() => openInvoicePrint(lastInvoice.id)}
             />
           ) : (
             <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-5 h-full flex items-center justify-center">
@@ -661,9 +676,20 @@ export default function BillListPage() {
                             <td className="px-3 py-2.5">
                               <div className="flex items-center justify-center gap-1 relative">
                                 <button
-                                  onClick={() =>
-                                    setActionMenuId(actionMenuId === inv.id ? null : inv.id)
-                                  }
+                                  onClick={(event) => {
+                                    if (actionMenuId === inv.id) {
+                                      setActionMenuId(null);
+                                      setActionMenuPosition(null);
+                                      return;
+                                    }
+                                    const rect = event.currentTarget.getBoundingClientRect();
+                                    const menuHeight = inv.invoiceStatus === "CANCELLED" ? 150 : 270;
+                                    setActionMenuPosition({
+                                      top: Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - menuHeight - 8)),
+                                      left: Math.max(8, Math.min(rect.right - 184, window.innerWidth - 192)),
+                                    });
+                                    setActionMenuId(inv.id);
+                                  }}
                                   className="p-1.5 hover:bg-gray-100 rounded transition-colors text-gray-500 hover:text-gray-700"
                                   title="Actions"
                                 >
@@ -671,22 +697,34 @@ export default function BillListPage() {
                                 </button>
 
                                 {/* Action Dropdown */}
-                                {actionMenuId === inv.id && (
-                                  <div className="absolute right-0 top-full mt-1 z-50 bg-white border border-gray-200 rounded-lg shadow-lg py-1 w-40">
+                                {actionMenuId === inv.id && actionMenuPosition && typeof document !== "undefined" && createPortal(
+                                  <div style={{ position: "fixed", top: actionMenuPosition.top, left: actionMenuPosition.left, zIndex: 99999 }} className="bg-white border border-gray-200 rounded-lg shadow-xl py-1 w-44 max-h-[70vh] overflow-y-auto">
                                     <button
                                       onClick={() => {
                                         setViewInvoice(inv);
                                         setActionMenuId(null);
+                                        setActionMenuPosition(null);
                                       }}
                                       className="w-full flex items-center gap-2 px-3 py-2 text-sm text-gray-700 hover:bg-gray-50"
                                     >
                                       <Eye size={14} className="text-blue-500" />
                                       View
                                     </button>
+                                    {inv.invoiceStatus !== "CANCELLED" && (
+                                      <button onClick={() => {
+                                        setActionMenuId(null);
+                                        setActionMenuPosition(null);
+                                        router.push(`/billing/billing?edit=${inv.id}`);
+                                      }} className="w-full flex items-center gap-2 px-3 py-2 text-sm text-gray-700 hover:bg-purple-50">
+                                        <Pencil size={14} className="text-purple-500" />
+                                        Edit Bill
+                                      </button>
+                                    )}
                                     <button
                                       onClick={() => {
-                                        setPrintInvoiceId(inv.id);
+                                        openInvoicePrint(inv.id);
                                         setActionMenuId(null);
+                                        setActionMenuPosition(null);
                                       }}
                                       className="w-full flex items-center gap-2 px-3 py-2 text-sm text-gray-700 hover:bg-gray-50"
                                     >
@@ -695,8 +733,9 @@ export default function BillListPage() {
                                     </button>
                                     <button
                                       onClick={() => {
-                                        setPrintInvoiceId(inv.id);
+                                        openInvoicePrint(inv.id);
                                         setActionMenuId(null);
+                                        setActionMenuPosition(null);
                                       }}
                                       className="w-full flex items-center gap-2 px-3 py-2 text-sm text-gray-700 hover:bg-gray-50"
                                     >
@@ -710,6 +749,7 @@ export default function BillListPage() {
                                           onClick={() => {
                                             setCancelConfirmId(inv.id);
                                             setActionMenuId(null);
+                                        setActionMenuPosition(null);
                                           }}
                                           className="w-full flex items-center gap-2 px-3 py-2 text-sm text-amber-600 hover:bg-amber-50"
                                         >
@@ -720,6 +760,7 @@ export default function BillListPage() {
                                           onClick={() => {
                                             setDeleteConfirmId(inv.id);
                                             setActionMenuId(null);
+                                        setActionMenuPosition(null);
                                           }}
                                           className="w-full flex items-center gap-2 px-3 py-2 text-sm text-red-600 hover:bg-red-50"
                                         >
@@ -728,7 +769,7 @@ export default function BillListPage() {
                                         </button>
                                       </>
                                     )}
-                                  </div>
+                                  </div>, document.body
                                 )}
                               </div>
                             </td>
@@ -878,7 +919,7 @@ export default function BillListPage() {
               <div className="flex gap-3 pt-2">
                 <button
                   onClick={() => {
-                    setPrintInvoiceId(viewInvoice.id);
+                    openInvoicePrint(viewInvoice.id);
                     setViewInvoice(null);
                   }}
                   className="flex-1 flex items-center justify-center gap-2 bg-teal-500 hover:bg-teal-600 text-white text-sm font-semibold py-2.5 rounded-lg transition-colors"
@@ -992,7 +1033,19 @@ export default function BillListPage() {
       )}
 
       {/* Print Preview Modal */}
-      {printInvoiceId && (
+      {printInvoiceId && printBillFormat === "A4_BILL" && (
+        <BillingA4PrintPreview
+          invoiceId={printInvoiceId}
+          onClose={() => setPrintInvoiceId(null)}
+        />
+      )}
+      {printInvoiceId && printBillFormat === "A5_BILL" && (
+        <BillingA5PrintPreview
+          invoiceId={printInvoiceId}
+          onClose={() => setPrintInvoiceId(null)}
+        />
+      )}
+      {printInvoiceId && printBillFormat === "INVOICE" && (
         <InvoicePrintPreview
           invoiceId={printInvoiceId}
           onClose={() => setPrintInvoiceId(null)}

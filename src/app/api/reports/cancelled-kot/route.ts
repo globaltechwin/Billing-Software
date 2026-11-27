@@ -18,9 +18,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "startDate and endDate are required" }, { status: 400 });
     }
 
-    // NOTE: KOT cancellation is not tracked in the schema yet (OrderStatus enum has no
-    // CANCELLED; no cancelledAt/cancelReason fields). This returns rows only once such
-    // tracking exists; until then the report is empty.
+    // Cancelled KOTs are identified by the CANCELLED order/item status.
     const orders = await prisma.kitchenOrder.findMany({
       where: { companyId, orderTime: { gte: start, lte: end } },
       include: {

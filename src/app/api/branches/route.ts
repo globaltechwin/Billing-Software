@@ -42,8 +42,26 @@ function cleanBool(v: unknown): boolean | undefined {
 
 export async function GET(request: NextRequest) {
   try {
-    const companyId = await getCurrentCompanyId();
+    const ctx = await getCompanyContext();
     const { searchParams } = new URL(request.url);
+    const requestedCompanyId = searchParams.get("companyId");
+    let companyId = ctx.companyId;
+    if (requestedCompanyId && Number(requestedCompanyId) !== ctx.companyId) {
+      const membership = await prisma.userCompany.findUnique({
+        where: { userId_companyId: { userId: ctx.userId, companyId: ctx.companyId } },
+        include: { role: { select: { name: true } } },
+      });
+      if (membership?.role.name !== "Owner") {
+        return NextResponse.json({ error: "Only an Owner can view branches for another company" }, { status: 403 });
+      }
+      const requested = Number(requestedCompanyId);
+      if (!Number.isInteger(requested) || requested <= 0) {
+        return NextResponse.json({ error: "Invalid companyId" }, { status: 400 });
+      }
+      const company = await prisma.company.findUnique({ where: { id: requested }, select: { id: true, isActive: true } });
+      if (!company || !company.isActive) return NextResponse.json({ error: "Company not found or inactive" }, { status: 404 });
+      companyId = requested;
+    }
     const search = searchParams.get("search");
     const status = searchParams.get("status");
     const branchName = searchParams.get("branchName");

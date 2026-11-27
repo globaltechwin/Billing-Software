@@ -167,15 +167,24 @@ model UserCompany {
   company Company @relation(fields: [companyId], references: [id])
   role    Role    @relation(fields: [roleId], references: [id])
 
+  branchId        Int?
+  canSettleBill   Boolean @default(true)
+  canCancelKot    Boolean @default(false)
+  canViewAllBills Boolean @default(true)
+  canEditBill     Boolean @default(false)
+
+  branch Branch? @relation(fields: [branchId], references: [id])
+
   @@unique([userId, companyId])
 }
 
 model Branch {
-  id         Int     @id @default(autoincrement())
-  companyId  Int
-  branchCode String?
-  branchName String
-  branchType String  @default("Branch")
+  id            Int           @id @default(autoincrement())
+  companyId     Int
+  branchCode    String?
+  branchName    String
+  branchType    String        @default("Branch")
+  userCompanies UserCompany[]
 
   // POS Configuration
   connectionString  String?
@@ -272,13 +281,16 @@ model GSTMaster {
   igstPercentage  Decimal   @db.Decimal(5, 2)
   effectiveFrom   DateTime?
   isCustom        Boolean   @default(false)
+  companyId       Int?
   isActive        Boolean   @default(true)
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
 
+  company  Company?  @relation(fields: [companyId], references: [id])
   products Product[]
   hsnSacs  HSNSac[]
 
+  @@index([companyId])
   @@map("gst_master")
 }
 
@@ -326,6 +338,7 @@ model Company {
   gstNumber    String?
   gstStateCode String?
   stateName    String
+  gstRates     GSTMaster[]
 
   gstEnabled Boolean @default(true)
   gstMode    GSTMode @default(GST_VISIBLE)
@@ -621,6 +634,7 @@ model Invoice {
   taxAmount       Decimal       @default(0) @db.Decimal(12, 2)
   grandTotal      Decimal       @db.Decimal(12, 2)
   gstMode         GSTMode       @default(GST_VISIBLE)
+  billFormat      String        @default("INVOICE")
   paymentStatus   PaymentStatus @default(PENDING)
   invoiceStatus   InvoiceStatus @default(DRAFT)
   paymentMode     String?

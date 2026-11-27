@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
+import * as XLSX from "xlsx";
 import {
   Lock,
   Download,
@@ -9,7 +10,7 @@ import {
   Cloud,
   Loader2,
 } from "lucide-react";
-import { visibleInOptions, orderTypes, categoryUomMap } from "./data";
+import { visibleInOptions, orderTypes } from "./data";
 
 interface ProductRecord {
   id: number;
@@ -21,6 +22,10 @@ interface ProductRecord {
   sellingPrice: number;
   barcode: string | null;
   hsnCode: string | null;
+  description?: string | null;
+  gstApplicable?: boolean;
+  minimumStock?: number;
+  maximumStock?: number;
   reorderLevel: number;
   currentStock: number;
   isActive: boolean;
@@ -39,12 +44,21 @@ interface ApiVendor {
   mobileNumber: string;
 }
 
+interface UnitOption {
+  id: number;
+  unitName: string;
+  shortName: string;
+  isActive: boolean;
+}
+
 export default function ProductPage() {
   const [products, setProducts] = useState<ProductRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [gstRates, setGstRates] = useState<GSTRate[]>([]);
   const [vendorsList, setVendorsList] = useState<ApiVendor[]>([]);
   const [productCategories, setProductCategories] = useState<string[]>([]);
+  const [units, setUnits] = useState<UnitOption[]>([]);
+  const [unitsLoading, setUnitsLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [showSuccess, setShowSuccess] = useState(false);
   const [saveError, setSaveError] = useState("");
@@ -55,7 +69,7 @@ export default function ProductPage() {
   const [productName, setProductName] = useState("");
   const [category, setCategory] = useState("");
   const [vendor, setVendor] = useState("--Select Vendor--");
-  const [uom, setUom] = useState(categoryUomMap["Cat"][0]);
+  const [uom, setUom] = useState("");
   const [visibleIn, setVisibleIn] = useState("Both Billing and Inventory");
   const [taxGroupId, setTaxGroupId] = useState<number | null>(null);
   const [sellingPrice, setSellingPrice] = useState("");
@@ -114,15 +128,83 @@ export default function ProductPage() {
     }
   };
 
-  // Get UOM options for the selected category
-  const getUomOptions = (cat: string): string[] => {
-    return categoryUomMap[cat] || categoryUomMap["Cat"] || ["NOS"];
+  const productExcelHeaders = [
+    "Product Name",
+    "Product Code",
+    "Category",
+    "UOM",
+    "Purchase Price",
+    "Selling Price",
+    "Tax Group Name",
+    "Barcode",
+    "HSN Code",
+    "Current Stock",
+    "Minimum Stock",
+    "Maximum Stock",
+    "Reorder Level",
+    "GST Applicable",
+    "Status",
+  ];
+
+  const handleDownloadProducts = async () => {
+    setSaveError("");
+    setImportMessage("");
+    try {
+      // Fetch the complete company-scoped product list rather than only the current page/filter.
+      const response = await fetch("/api/products", { cache: "no-store" });
+      const result = await response.json();
+      if (!response.ok || !result.success || !Array.isArray(result.products)) {
+        throw new Error(result.error || "Unable to download products.");
+      }
+
+      const rows = result.products.map((product: ProductRecord) => ({
+        "Product Name": product.productName ?? "",
+        "Product Code": product.productCode ?? "",
+        "Category": product.category ?? "",
+        "UOM": product.unit ?? "",
+        "Purchase Price": Number(product.purchasePrice ?? 0),
+        "Selling Price": Number(product.sellingPrice ?? 0),
+        "Tax Group Name": product.gstMaster?.name ?? "",
+        "Barcode": product.barcode ?? "",
+        "HSN Code": product.hsnCode ?? "",
+        "Current Stock": Number(product.currentStock ?? 0),
+        "Minimum Stock": Number(product.minimumStock ?? 0),
+        "Maximum Stock": Number(product.maximumStock ?? 0),
+        "Reorder Level": Number(product.reorderLevel ?? 0),
+        "GST Applicable": product.gstApplicable ?? true,
+        "Status": product.isActive ? "Active" : "Inactive",
+      }));
+
+      const worksheet = XLSX.utils.json_to_sheet(rows, { header: productExcelHeaders });
+      worksheet["!cols"] = productExcelHeaders.map((header) => ({ wch: Math.max(header.length + 2, 16) }));
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, "Products");
+      XLSX.writeFile(workbook, "Billora-Products.xlsx");
+      setImportMessage(`Downloaded ${rows.length} product(s).`);
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : "Unable to download products.");
+    }
+  };
+
+  const handleDownloadProductTemplate = () => {
+    setSaveError("");
+    setImportMessage("");
+    try {
+      const worksheet = XLSX.utils.aoa_to_sheet([productExcelHeaders]);
+      worksheet["!cols"] = productExcelHeaders.map((header) => ({ wch: Math.max(header.length + 2, 16) }));
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, "Product Template");
+      XLSX.writeFile(workbook, "Billora-Product-Template.xlsx");
+      setImportMessage("Product import template downloaded. Fill in the rows and use an active Tax Group Name and an existing Category.");
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : "Unable to download the product template.");
+    }
   };
 
   const fetchProducts = async () => {
     try {
       setLoading(true);
-      const res = await fetch("/api/products");
+      const res = await fetch("/api/products", { cache: "no-store" });
       const data = await res.json();
       if (data.success && data.products) {
         setProducts(data.products);
@@ -136,7 +218,7 @@ export default function ProductPage() {
 
   // Fetch products, GST rates, vendors, and units on mount
   useEffect(() => {
-    fetch("/api/products")
+    fetch("/api/products", { cache: "no-store" })
       .then((res) => res.json())
       .then((data) => {
         if (data.success && data.products) setProducts(data.products);
@@ -168,6 +250,36 @@ export default function ProductPage() {
         if (data.success && data.vendors) setVendorsList(data.vendors);
       })
       .catch(() => {});
+    fetch("/api/units?activeOnly=true")
+      .then(async (res) => {
+        if (!res.ok) throw new Error("Failed to load units");
+        return res.json();
+      })
+      .then((data) => {
+        setUnits(data.success && Array.isArray(data.units) ? data.units : []);
+      })
+      .catch((error: unknown) => {
+        console.error("Error loading units:", error);
+        setUnits([]);
+        setSaveError("Could not load units from the database.");
+      })
+      .finally(() => setUnitsLoading(false));
+
+    // Keep the product list current when returning from Billing or another tab.
+    const refreshStockOnFocus = () => {
+      fetch("/api/products", { cache: "no-store" })
+        .then((res) => res.json())
+        .then((data) => {
+          if (data.success && Array.isArray(data.products)) setProducts(data.products);
+        })
+        .catch((error: unknown) => console.error("Unable to refresh product stock:", error));
+    };
+    window.addEventListener("focus", refreshStockOnFocus);
+    window.addEventListener("billora:inventory-updated", refreshStockOnFocus);
+    return () => {
+      window.removeEventListener("focus", refreshStockOnFocus);
+      window.removeEventListener("billora:inventory-updated", refreshStockOnFocus);
+    };
   }, []);
 
   // Filter products
@@ -189,8 +301,22 @@ export default function ProductPage() {
 
   // Save product
   const handleSaveProduct = async () => {
-    if (!productName.trim()) return;
-    if (!taxGroupId) return;
+    if (!productName.trim()) {
+      setSaveError("Please enter a product name.");
+      return;
+    }
+    if (!category) {
+      setSaveError("Please select a product category.");
+      return;
+    }
+    if (!uom) {
+      setSaveError("Please select a unit (UOM).");
+      return;
+    }
+    if (!taxGroupId) {
+      setSaveError("Please select a tax group.");
+      return;
+    }
     setSaving(true);
     setSaveError("");
     try {
@@ -248,7 +374,7 @@ export default function ProductPage() {
     setProductName("");
     setCategory(productCategories[0] || "");
     setVendor("--Select Vendor--");
-    setUom(categoryUomMap["Cat"][0]);
+    setUom("");
     setVisibleIn("Both Billing and Inventory");
     setTaxGroupId(null);
     setSellingPrice("");
@@ -261,7 +387,7 @@ export default function ProductPage() {
     setEditingId(product.id);
     setProductCode(product.productCode || "");
     setProductName(product.productName);
-    setCategory(product.category || "Cat");
+    setCategory(product.category || "");
     setUom(product.unit);
     setTaxGroupId(product.gstMaster?.id || null);
     setSellingPrice(String(product.sellingPrice));
@@ -363,12 +489,7 @@ export default function ProductPage() {
                 <select
                   value={category}
                   onChange={(e) => {
-                    const newCat = e.target.value;
-                    setCategory(newCat);
-                    const newUomOptions = getUomOptions(newCat);
-                    if (!newUomOptions.includes(uom)) {
-                      setUom(newUomOptions[0]);
-                    }
+                    setCategory(e.target.value);
                   }}
                   className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                 >
@@ -402,10 +523,19 @@ export default function ProductPage() {
                 <select
                   value={uom}
                   onChange={(e) => setUom(e.target.value)}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                  disabled={unitsLoading}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 disabled:bg-gray-100"
                 >
-                  {getUomOptions(category).map((u) => (
-                    <option key={u} value={u}>{u}</option>
+                  <option value="">
+                    {unitsLoading ? "Loading units..." : units.length === 0 ? "No active units available" : "-- Select Unit --"}
+                  </option>
+                  {editingId && uom && !units.some((unit) => unit.shortName === uom) && (
+                    <option value={uom}>{uom} (currently assigned; inactive unit)</option>
+                  )}
+                  {units.map((unit) => (
+                    <option key={unit.id} value={unit.shortName}>
+                      {unit.unitName} ({unit.shortName})
+                    </option>
                   ))}
                 </select>
               </div>
@@ -528,11 +658,19 @@ export default function ProductPage() {
                 </div>
               </div>
               <div className="flex items-center gap-4 mt-3">
-                <button className="flex items-center gap-1.5 text-blue-600 hover:text-blue-800 text-sm font-medium">
+                <button
+                  type="button"
+                  onClick={handleDownloadProducts}
+                  className="flex items-center gap-1.5 text-blue-600 hover:text-blue-800 text-sm font-medium"
+                >
                   <Download className="w-4 h-4" />
                   Download Products
                 </button>
-                <button className="flex items-center gap-1.5 text-blue-600 hover:text-blue-800 text-sm font-medium">
+                <button
+                  type="button"
+                  onClick={handleDownloadProductTemplate}
+                  className="flex items-center gap-1.5 text-blue-600 hover:text-blue-800 text-sm font-medium"
+                >
                   <Download className="w-4 h-4" />
                   Template
                 </button>

@@ -11,6 +11,7 @@ import {
   ArrowRight,
   Package,
   Timer,
+  Ban,
 } from "lucide-react";
 
 interface KitchenItem {
@@ -59,6 +60,7 @@ const STATUS_CONFIG: Record<string, { label: string; color: string; bg: string; 
   PREPARING: { label: "Preparing", color: "text-orange-700", bg: "bg-orange-100", icon: "👨‍🍳" },
   READY: { label: "Ready", color: "text-green-700", bg: "bg-green-100", icon: "✅" },
   SERVED: { label: "Served", color: "text-gray-600", bg: "bg-gray-100", icon: "🍽️" },
+  CANCELLED: { label: "Cancelled", color: "text-red-700", bg: "bg-red-100", icon: "⛔" },
 };
 
 const PRIORITY_CONFIG: Record<string, { label: string; color: string; bg: string }> = {
@@ -110,6 +112,7 @@ export default function KitchenDisplayPage() {
   const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split("T")[0]);
 
   const [updatingId, setUpdatingId] = useState<number | null>(null);
+  const [canCancelKot, setCanCancelKot] = useState(false);
 
   const fetchOrders = useCallback(async () => {
     try {
@@ -125,13 +128,16 @@ export default function KitchenDisplayPage() {
       if (priorityFilter) params.set("priority", priorityFilter);
       if (searchQuery) params.set("search", searchQuery);
 
-      const [ordersRes, summaryRes] = await Promise.all([
+      const [ordersRes, summaryRes, permissionsRes] = await Promise.all([
         fetch(`/api/kitchen-orders?${params.toString()}`),
         fetch(`/api/kitchen-orders/summary?date=${selectedDate}`),
+        fetch("/api/my-permissions"),
       ]);
 
       const ordersData = await ordersRes.json();
       const summaryData = await summaryRes.json();
+      const permissionsData = await permissionsRes.json();
+      if (permissionsRes.ok && permissionsData.success) setCanCancelKot(Boolean(permissionsData.permissions?.canCancelKot));
 
       if (ordersData.success) {
         setOrders(ordersData.orders);
@@ -161,6 +167,7 @@ export default function KitchenDisplayPage() {
   }, [fetchOrders]);
 
   const handleStatusUpdate = useCallback(async (orderId: number, newStatus: string) => {
+    if (newStatus === "CANCELLED" && !window.confirm("Cancel this KOT? This action will appear in the Cancelled KOT report.")) return;
     try {
       setUpdatingId(orderId);
       const res = await fetch(`/api/kitchen-orders/${orderId}`, {
@@ -216,6 +223,7 @@ export default function KitchenDisplayPage() {
       case "PREPARING": return "border-l-orange-500";
       case "READY": return "border-l-green-500";
       case "SERVED": return "border-l-gray-400";
+      case "CANCELLED": return "border-l-red-500";
       default: return "border-l-gray-300";
     }
   };
@@ -471,6 +479,19 @@ export default function KitchenDisplayPage() {
                           </>
                         )}
                       </button>
+                    )}
+                    {canCancelKot && order.orderStatus !== "SERVED" && order.orderStatus !== "CANCELLED" && (
+                      <button
+                        onClick={() => handleStatusUpdate(order.id, "CANCELLED")}
+                        disabled={updatingId === order.id}
+                        className="text-xs font-medium py-1.5 px-2 rounded-lg border border-red-200 text-red-700 hover:bg-red-50 transition-colors disabled:opacity-50 flex items-center gap-1"
+                        title="Cancel KOT"
+                      >
+                        <Ban size={12} /> Cancel
+                      </button>
+                    )}
+                    {order.orderStatus === "CANCELLED" && (
+                      <div className="flex-1 text-center text-xs text-red-700 py-1.5">KOT cancelled</div>
                     )}
                     {!nextStatus && order.orderStatus === "SERVED" && (
                       <div className="flex-1 text-center text-xs text-gray-500 py-1.5">

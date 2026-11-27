@@ -41,6 +41,7 @@ export default function BillingPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const resumeId = searchParams.get("resume");
+  const editId = searchParams.get("edit");
   const [cart, setCart] = useState<CartItemExtra[]>([]);
   const [discPercent, setDiscPercent] = useState(0);
   const [discAmount, setDiscAmount] = useState(0);
@@ -163,6 +164,82 @@ export default function BillingPage() {
       .catch(() => alert("Failed to load held bill"));
   }, [resumeId, router]);
 
+  // Load an existing invoice into the normal billing form when Edit Bill is selected.
+  useEffect(() => {
+    if (!editId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const response = await fetch(`/api/invoices/${editId}`);
+        const data = await response.json();
+        if (!response.ok || !data.success || !data.invoice) {
+          alert(data.error || "Failed to load invoice for editing");
+          router.replace("/view-bill/bill-list");
+          return;
+        }
+        if (cancelled) return;
+        const invoice = data.invoice;
+        const modeMap: Record<string, BillingMode> = {
+          GST_VISIBLE: "WITH_GST",
+          GST_INCLUDED_HIDDEN: "WITH_GST_HIDE",
+          GST_IGST: "WITH_IGST",
+          NO_GST: "WITHOUT_GST",
+          GST_ITEM_WISE: "GST_ITEM_WISE",
+        };
+        setBillingMode(modeMap[invoice.gstMode] || "WITH_GST");
+        setSelectedCustomer(invoice.customer ? {
+          id: invoice.customer.id,
+          mobile: invoice.customer.phone || "",
+          name: invoice.customer.customerName || "",
+          address: invoice.customer.address || "",
+          landmark: "",
+          additionalMobile: "",
+          attender: "",
+          stateCode: invoice.customer.stateCode || "",
+        } : null);
+        const oldItems = Array.isArray(invoice.items) ? invoice.items : [];
+        setCart(oldItems.map((item: {
+          id: number; productId: number; productName: string; quantity: number | string;
+          unitPrice: number | string; currentStock: number | string; gstApplicable?: boolean;
+          productGstRate?: number | string; gstPercentage?: number | string;
+          cgstPercentage?: number | string; sgstPercentage?: number | string; igstPercentage?: number | string;
+          cgstAmount?: number | string; sgstAmount?: number | string; igstAmount?: number | string; taxAmount?: number | string;
+        }, index: number) => ({
+          id: Date.now() + index,
+          productId: item.productId,
+          name: item.productName,
+          price: Number(item.unitPrice || 0),
+          qty: Number(item.quantity || 0),
+          // The original sale already reduced stock; add its quantity back for the edit form limit.
+          stock: Number(item.currentStock || 0) + Number(item.quantity || 0),
+          remarks: "",
+          gstApplicable: item.gstApplicable !== false,
+          gst: {
+            gstPercentage: Number(item.gstPercentage ?? item.productGstRate ?? 0),
+            cgstPercentage: Number(item.cgstPercentage || 0),
+            sgstPercentage: Number(item.sgstPercentage || 0),
+            igstPercentage: Number(item.igstPercentage || 0),
+            cgstAmount: Number(item.cgstAmount || 0),
+            sgstAmount: Number(item.sgstAmount || 0),
+            igstAmount: Number(item.igstAmount || 0),
+            taxAmount: Number(item.taxAmount || 0),
+          },
+        })));
+        setDiscAmount(Number(invoice.discountAmount || 0));
+        setGstRate(Number(oldItems[0]?.gstPercentage || 0));
+        setRemarks(invoice.remarks || "");
+        setSalesPerson(invoice.salesPerson || "");
+        setPaymentMode(invoice.paymentMode || "CASH");
+        setAmountGiven(Number(invoice.cashReceived || 0));
+        setComplimentBill(invoice.paymentMode === "COMPLIMENT");
+        setCreditBill(invoice.paymentMode === "CREDIT");
+      } catch {
+        if (!cancelled) alert("Failed to load invoice for editing");
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [editId, router]);
+
   const isGSTVisible =
     billingMode === "WITH_GST" ||
     billingMode === "WITH_IGST" ||
@@ -200,15 +277,16 @@ export default function BillingPage() {
 const perItemTax = useMemo(() => {
   if (!isItemWise) return 0;
 
+  const discount = Math.max(0, Number(discAmount || 0));
+  const discountRatio = subtotal > 0 ? Math.min(discount / subtotal, 1) : 0;
+
   return cart.reduce((sum, item) => {
-    const amount =
-      Number(item.price || 0) * Number(item.qty || 0);
-
-    const rate = Number(item.gst.gstPercentage || 0);
-
-    return sum + Math.round(amount * rate) / 100;
+    const amount = Number(item.price || 0) * Number(item.qty || 0);
+    const discountedAmount = amount * (1 - discountRatio);
+    const rate = item.gstApplicable === false ? 0 : Number(item.gst.gstPercentage || 0);
+    return sum + Math.round((discountedAmount * rate / 100 + Number.EPSILON) * 100) / 100;
   }, 0);
-}, [cart, isItemWise]);
+}, [cart, isItemWise, discAmount, subtotal]);
 
 const effectiveTax = isNoGST
   ? Number(taxAmount || 0)
@@ -346,6 +424,7 @@ const total = Math.max(
           discountAmount: discAmount,
           grandTotal: total,
           gstMode: gstModeAPI,
+          billFormat: billType,
           gstRate: gstRate || null,
           paymentMode,
           remarks: remarks || null,
@@ -413,6 +492,7 @@ const total = Math.max(
           discountAmount: discAmount,
           grandTotal: total,
           gstMode: gstModeAPI,
+          billFormat: billType,
           gstRate: gstRate || null,
           paymentMode,
           remarks: remarks || null,
@@ -475,13 +555,15 @@ const total = Math.max(
         gstRate: isItemWise ? item.gst.gstPercentage : undefined,
       }));
 
-      const res = await fetch("/api/invoices", {
-        method: "POST",
+      const res = await fetch(editId ? `/api/invoices/${editId}` : "/api/invoices", {
+        method: editId ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          ...(editId ? { action: "edit" } : {}),
           customerId: selectedCustomer?.id || 0,
           items,
           gstMode: gstModeAPI,
+          billFormat: billType,
           taxRate: isItemWise ? undefined : gstRate,
           discountAmount: discAmount,
           paymentMode: complimentBill
@@ -497,6 +579,7 @@ const total = Math.max(
 
       const data = await res.json();
       if (data.success) {
+        if (!editId) window.dispatchEvent(new Event("billora:inventory-updated"));
         setPrintInvoiceId(data.invoice.id);
         setPrintDocType("INVOICE");
         if (billType === "A5_BILL") {
@@ -506,6 +589,7 @@ const total = Math.max(
         } else {
           setShowPrintPreview(true);
         }
+        if (editId) router.replace("/billing/billing");
         clearAll();
       } else {
         alert(data.error || "Failed to save bill");
@@ -530,6 +614,8 @@ const total = Math.max(
     isItemWise,
     billType,
     clearAll,
+    editId,
+    router,
   ]);
 
   const handleSaveBill = useCallback(async () => {
@@ -543,13 +629,15 @@ const total = Math.max(
         gstRate: isItemWise ? item.gst.gstPercentage : undefined,
       }));
 
-      const res = await fetch("/api/invoices", {
-        method: "POST",
+      const res = await fetch(editId ? `/api/invoices/${editId}` : "/api/invoices", {
+        method: editId ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          ...(editId ? { action: "edit" } : {}),
           customerId: selectedCustomer?.id || 0,
           items,
           gstMode: gstModeAPI,
+          billFormat: billType,
           taxRate: isItemWise ? undefined : gstRate,
           discountAmount: discAmount,
           paymentMode: complimentBill
@@ -565,10 +653,17 @@ const total = Math.max(
 
       const data = await res.json();
       if (data.success) {
-        alert(`Bill saved! Invoice: ${data.invoice.invoiceNumber}`);
-        clearAll();
+        if (!editId) window.dispatchEvent(new Event("billora:inventory-updated"));
+        if (editId) {
+          alert(`Bill updated successfully! Invoice: ${data.invoice.invoiceNumber}`);
+          router.push("/view-bill/bill-list");
+          router.refresh();
+        } else {
+          alert(`Bill saved! Invoice: ${data.invoice.invoiceNumber}`);
+          clearAll();
+        }
       } else {
-        alert(data.error || "Failed to save bill");
+        alert(data.error || (editId ? "Failed to update bill" : "Failed to save bill"));
       }
     } catch {
       alert("Failed to save bill. Please try again.");
@@ -589,6 +684,8 @@ const total = Math.max(
     gstModeAPI,
     isItemWise,
     clearAll,
+    editId,
+    router,
   ]);
 
   const handleSaveQuotation = useCallback(async () => {
@@ -599,6 +696,7 @@ const total = Math.max(
         productId: item.productId,
         quantity: item.qty,
         unitPrice: item.price,
+        gstRate: isItemWise ? item.gst.gstPercentage : undefined,
       }));
 
       const res = await fetch("/api/estimates", {
@@ -608,6 +706,7 @@ const total = Math.max(
           customerId: selectedCustomer?.id || undefined,
           items,
           gstMode: gstModeAPI,
+          billFormat: billType,
           taxRate: isItemWise ? undefined : gstRate,
           discountAmount: discAmount,
           remarks: remarks || undefined,
@@ -645,6 +744,7 @@ const total = Math.max(
         productId: item.productId,
         quantity: item.qty,
         unitPrice: item.price,
+        gstRate: isItemWise ? item.gst.gstPercentage : undefined,
       }));
 
       const res = await fetch("/api/estimates", {
@@ -654,6 +754,7 @@ const total = Math.max(
           customerId: selectedCustomer?.id || undefined,
           items,
           gstMode: gstModeAPI,
+          billFormat: billType,
           taxRate: isItemWise ? undefined : gstRate,
           discountAmount: discAmount,
           remarks: remarks || undefined,
@@ -746,6 +847,12 @@ const total = Math.max(
 
   return (
     <div className="p-4 sm:p-5">
+      {editId && (
+        <div className="mb-3 flex items-center gap-2 rounded-lg border border-purple-200 bg-purple-50 px-4 py-3 text-sm text-purple-800">
+          <span className="font-semibold">Editing existing bill #{editId}</span>
+          <span>— saving will update this invoice, not create a new one.</span>
+        </div>
+      )}
       <div className="flex flex-col lg:flex-row gap-4">
         {/* LEFT SIDE — Billing area */}
         <div className="flex-1 min-w-0 space-y-3">

@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
-import { sampleBranches } from "@/components/branch-master/data";
 import { ALL_MENU_ITEMS } from "@/lib/menu-config";
 
 interface UserRow {
@@ -15,6 +14,13 @@ interface UserRow {
   roleId: number;
   roleName: string;
   companyId: number;
+  companyName?: string;
+  branchId?: number | null;
+  branchName?: string | null;
+  canSettleBill?: boolean;
+  canCancelKot?: boolean;
+  canViewAllBills?: boolean;
+  canEditBill?: boolean;
   tableTypes: string[] | null;
   productCategories: string[] | null;
   orderTypes: string[] | null;
@@ -31,16 +37,19 @@ interface CompanyRow {
   companyName: string;
 }
 
+interface BranchRow {
+  id: number;
+  branchName: string;
+  isDefault?: boolean;
+  isHeadOffice?: boolean;
+}
+
 interface MenuAccessItem {
   path: string;
   label: string;
   subMenuName: string;
   checked: boolean;
 }
-
-const TABLE_TYPES_DEFAULT = ["Main Hall", "First Floor", "DINING AREA", "AC Hall", "Terrace", "Take Away", "Home Delivery"];
-const PRODUCT_CATEGORIES_DEFAULT = ["Food", "Beverages", "Desserts", "Starters", "Main Course"];
-const ORDER_TYPES_DEFAULT = ["Dine In", "Take Away", "Delivery"];
 
 export default function UserCreationPage() {
   const [firstName, setFirstName] = useState("");
@@ -57,9 +66,9 @@ export default function UserCreationPage() {
   const [selectedTableTypes, setSelectedTableTypes] = useState<string[]>([]);
   const [selectedProductCategories, setSelectedProductCategories] = useState<string[]>([]);
   const [selectedOrderTypes, setSelectedOrderTypes] = useState<string[]>([]);
-  const [availableTableTypes, setAvailableTableTypes] = useState<string[]>(TABLE_TYPES_DEFAULT);
-  const [availableProductCategories, setAvailableProductCategories] = useState<string[]>(PRODUCT_CATEGORIES_DEFAULT);
-  const [availableOrderTypes, setAvailableOrderTypes] = useState<string[]>(ORDER_TYPES_DEFAULT);
+  const [availableTableTypes, setAvailableTableTypes] = useState<string[]>([]);
+  const [availableProductCategories, setAvailableProductCategories] = useState<string[]>([]);
+  const [availableOrderTypes, setAvailableOrderTypes] = useState<string[]>([]);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [showProfileImage, setShowProfileImage] = useState(false);
   const [profileImageUrl, setProfileImageUrl] = useState("");
@@ -69,6 +78,7 @@ export default function UserCreationPage() {
 
   const [roles, setRoles] = useState<Role[]>([]);
   const [companies, setCompanies] = useState<CompanyRow[]>([]);
+  const [branches, setBranches] = useState<BranchRow[]>([]);
   const [selectedCompanyId, setSelectedCompanyId] = useState<string>("");
   const [isNewCompany, setIsNewCompany] = useState(false);
   const [isOwner, setIsOwner] = useState(false);
@@ -113,33 +123,84 @@ export default function UserCreationPage() {
       })
       .catch(() => console.error("Failed to fetch roles"));
 
-    fetch("/api/users")
-      .then((res) => res.json())
-      .then((data) => {
-        if (!cancelled && data.success) setUsers(data.users);
-      })
-      .catch(() => console.error("Failed to fetch users"));
+    fetchUsers();
 
-    // Fetch admin's own companies (Owner/superadmin only — company admins always use their own company)
     fetch("/api/company/settings")
       .then((res) => res.json())
       .then((data) => {
         if (cancelled || !data.success) return;
         setIsOwner(data.role === "Owner");
         setCurrentCompanyId(data.settings.id);
-        setCompanies([{ id: data.settings.id, companyName: data.settings.companyName }]);
         setSelectedCompanyId(String(data.settings.id));
-        const s = data.settings;
-        if (Array.isArray(s.tableTypes) && s.tableTypes.length > 0) setAvailableTableTypes(s.tableTypes);
-        if (Array.isArray(s.productCategories) && s.productCategories.length > 0) setAvailableProductCategories(s.productCategories);
-        if (Array.isArray(s.orderTypes) && s.orderTypes.length > 0) setAvailableOrderTypes(s.orderTypes);
       })
-      .catch(() => {});
+      .catch(() => console.error("Failed to load active company settings"));
 
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+    fetch("/api/admin/user-creation-options")
+      .then((res) => res.json())
+      .then((data) => {
+        if (cancelled || !data.success) return;
+        setCompanies(data.companies.map((c: { id: number; companyName: string }) => ({ id: c.id, companyName: c.companyName })));
+      })
+      .catch(() => console.error("Failed to load companies"));
+
+    return () => { cancelled = true; };
+  }, [fetchUsers]);
+
+  // Load branches and company-specific lists for the selected existing company.
+  // A brand-new company intentionally starts with empty master lists and an auto-created Head Office.
+  useEffect(() => {
+    let cancelled = false;
+    setBranch("");
+    if (isNewCompany) {
+      setBranches([]);
+      setAvailableTableTypes([]);
+      setAvailableProductCategories([]);
+      setAvailableOrderTypes([]);
+      const adminRole = roles.find((r) => r.name === "Admin");
+      if (adminRole) setRole(String(adminRole.id));
+      return () => { cancelled = true; };
+    }
+    if (!selectedCompanyId) {
+      setBranches([]);
+      return () => { cancelled = true; };
+    }
+
+    fetch(`/api/branches?companyId=${encodeURIComponent(selectedCompanyId)}&activeOnly=true&limit=200`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (cancelled) return;
+        if (data.success) {
+          const rows = Array.isArray(data.branches) ? data.branches : [];
+          setBranches(rows);
+          const preferred = rows.find((b: BranchRow) => b.isDefault) || rows.find((b: BranchRow) => b.isHeadOffice) || rows[0];
+          setBranch((current) => rows.some((b: BranchRow) => String(b.id) === current)
+            ? current
+            : preferred ? String(preferred.id) : "");
+        } else {
+          setBranches([]);
+        }
+      })
+      .catch(() => { if (!cancelled) setBranches([]); });
+
+    fetch(`/api/company/settings?companyId=${encodeURIComponent(selectedCompanyId)}`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (cancelled || !data.success) return;
+        const settings = data.settings;
+        setAvailableTableTypes(Array.isArray(settings.tableTypes) ? settings.tableTypes : []);
+        setAvailableProductCategories(Array.isArray(settings.productCategories) ? settings.productCategories : []);
+        setAvailableOrderTypes(Array.isArray(settings.orderTypes) ? settings.orderTypes : []);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setAvailableTableTypes([]);
+          setAvailableProductCategories([]);
+          setAvailableOrderTypes([]);
+        }
+      });
+
+    return () => { cancelled = true; };
+  }, [selectedCompanyId, isNewCompany, roles]);
 
   const filteredUsers = users.filter((u) => {
     if (!searchQuery) return true;
@@ -178,8 +239,8 @@ export default function UserCreationPage() {
   };
 
   const handleSave = async () => {
-    if (!firstName || !userId || !password || !role) {
-      alert("Please fill all required fields");
+    if (!firstName.trim() || !lastName.trim() || !userId.trim() || (!editingId && password.length < 8) || (editingId && password && password.length < 8) || !role) {
+      alert("Enter first name, last name, user ID, role, and a password of at least 8 characters for new users (or when changing a password).");
       return;
     }
 
@@ -197,6 +258,13 @@ export default function UserCreationPage() {
       username: userId,
       name: `${firstName} ${lastName}`.trim(),
       roleId: Number(role),
+      canSettleBill,
+      canCancelKot,
+      canViewAllBills,
+      canEditBill,
+      tableTypes: isNewCompany ? [] : selectedTableTypes,
+      productCategories: isNewCompany ? [] : selectedProductCategories,
+      orderTypes: isNewCompany ? [] : selectedOrderTypes,
     };
 
     if (password) body.password = password;
@@ -206,16 +274,17 @@ export default function UserCreationPage() {
         body.companyName = companyName.trim();
       } else {
         body.companyId = selectedCompanyId;
+        if (branch) body.branchId = Number(branch);
       }
+    } else {
+      body.companyId = selectedCompanyId;
+      if (branch) body.branchId = Number(branch);
     }
 
     if (showProfileImage && profileImageUrl.trim()) {
       body.profileImage = profileImageUrl.trim();
     }
 
-    if (selectedTableTypes.length > 0) body.tableTypes = selectedTableTypes;
-    if (selectedProductCategories.length > 0) body.productCategories = selectedProductCategories;
-    if (selectedOrderTypes.length > 0) body.orderTypes = selectedOrderTypes;
 
     try {
       const isEdit = editingId !== null;
@@ -235,8 +304,26 @@ export default function UserCreationPage() {
         return;
       }
 
+      const createdNewCompany = !isEdit && isNewCompany;
+      const createdCompanyId = data.company?.id ? String(data.company.id) : "";
+      if (createdNewCompany) {
+        alert("New company and Admin user created. The company starts with no products or product categories. Next, complete Company Settings, add product categories, then add products.");
+      } else {
+        alert(isEdit ? "User updated successfully" : "User created successfully");
+      }
       resetForm();
       fetchUsers();
+      if (createdNewCompany) {
+        fetch("/api/admin/user-creation-options")
+          .then((companiesRes) => companiesRes.json())
+          .then((companiesData) => {
+            if (companiesData.success) {
+              setCompanies(companiesData.companies.map((c: { id: number; companyName: string }) => ({ id: c.id, companyName: c.companyName })));
+              if (createdCompanyId) setSelectedCompanyId(createdCompanyId);
+            }
+          })
+          .catch(() => console.error("Company created, but company list refresh failed"));
+      }
     } catch {
       alert("Failed to save user");
     }
@@ -244,12 +331,19 @@ export default function UserCreationPage() {
 
   const handleEdit = (user: UserRow) => {
     setEditingId(user.id);
+    setIsNewCompany(false);
     const nameParts = user.name.split(" ");
     setFirstName(nameParts[0] || "");
     setLastName(nameParts.slice(1).join(" ") || "");
     setUserId(user.username);
     setPassword("");
     setRole(String(user.roleId));
+    setBranch(user.branchId ? String(user.branchId) : "");
+    setCanSettleBill(user.canSettleBill ?? true);
+    setCanCancelKot(user.canCancelKot ?? false);
+    setCanViewAllBills(user.canViewAllBills ?? true);
+    setCanEditBill(user.canEditBill ?? false);
+    setSelectedCompanyId(String(user.companyId));
     setSelectedTableTypes(Array.isArray(user.tableTypes) ? user.tableTypes : []);
     setSelectedProductCategories(Array.isArray(user.productCategories) ? user.productCategories : []);
     setSelectedOrderTypes(Array.isArray(user.orderTypes) ? user.orderTypes : []);
@@ -501,7 +595,7 @@ export default function UserCreationPage() {
                         <option key={c.id} value={c.id}>{c.companyName}</option>
                       ))}
                     </select>
-                    <button type="button" onClick={() => setIsNewCompany(true)}
+                    <button type="button" onClick={() => { setIsNewCompany(true); const adminRole = roles.find((r) => r.name === "Admin"); if (adminRole) setRole(String(adminRole.id)); setBranch(""); }}
                       className="text-xs text-blue-600 hover:text-blue-800 whitespace-nowrap underline">
                       + New
                     </button>
@@ -528,22 +622,25 @@ export default function UserCreationPage() {
           {/* Row 3 */}
           <div className="flex flex-wrap items-center gap-4">
             <label className="text-sm font-medium text-gray-700 w-32 text-right shrink-0">Branch*</label>
-            <select value={branch} onChange={(e) => setBranch(e.target.value)}
-              className="flex-1 px-3 py-1.5 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
-              <option value="">--Select Branch--</option>
-              {sampleBranches.map((b) => (
-                <option key={b.id} value={b.id}>{b.branchName}</option>
-              ))}
-            </select>
+            {isNewCompany ? (
+              <input value="Head Office (created automatically)" readOnly
+                className="flex-1 px-3 py-1.5 border border-gray-200 rounded-md text-sm bg-gray-50 text-gray-600" />
+            ) : (
+              <select value={branch} onChange={(e) => setBranch(e.target.value)}
+                className="flex-1 px-3 py-1.5 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
+                <option value="">--Select Branch--</option>
+                {branches.map((b) => <option key={b.id} value={b.id}>{b.branchName}</option>)}
+              </select>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-4">
             <label className="text-sm font-medium text-gray-700 w-32 text-right shrink-0">Role *</label>
             <select value={role} onChange={(e) => setRole(e.target.value)}
               className="flex-1 px-3 py-1.5 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
               <option value="">-- Select Role --</option>
-              {roles.map((r) => (
-                <option key={r.id} value={r.id}>{r.name}</option>
-              ))}
+              {roles.filter((r) => r.name !== "Owner" && (isOwner || r.name !== "Admin"))
+                .filter((r) => !isNewCompany || r.name === "Admin")
+                .map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
             </select>
           </div>
 

@@ -75,6 +75,8 @@ export default function Dashboard() {
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [chartData, setChartData] = useState<ChartData | null>(null);
+  // Increment on every Show Report click so the same date range can be reloaded.
+  const [chartRefreshKey, setChartRefreshKey] = useState(0);
   const [dateRange, setDateRange] = useState<{ from: string; to: string }>(
     getDefaultDateRange
   );
@@ -98,22 +100,53 @@ export default function Dashboard() {
   }, []);
 
   useEffect(() => {
-    if (dateRange.from && dateRange.to) {
-      const params = new URLSearchParams();
-      params.set("fromDate", dateRange.from);
-      params.set("toDate", dateRange.to);
-      fetch(`/api/dashboard/chart?${params.toString()}`)
-        .then((res) => res.json())
-        .then((d) => {
-          if (d.success) setChartData(d);
-        })
-        .catch(() => {});
-    }
-  }, [dateRange.from, dateRange.to]);
+    if (!dateRange.from || !dateRange.to) return;
+
+    let cancelled = false;
+    const params = new URLSearchParams({
+      fromDate: dateRange.from,
+      toDate: dateRange.to,
+    });
+
+    const loadChartData = async () => {
+      setChartData(null);
+      try {
+        const response = await fetch(`/api/dashboard/chart?${params.toString()}`, {
+          cache: "no-store",
+        });
+        const result = await response.json();
+
+        if (!response.ok || !result.success) {
+          throw new Error(result.error || "Failed to load dashboard report");
+        }
+
+        if (!cancelled) setChartData(result as ChartData);
+      } catch (error) {
+        console.error("Dashboard report loading failed:", error);
+        // Stop the panels from showing Loading forever if the request fails.
+        if (!cancelled) {
+          setChartData({
+            billSummary: [],
+            topProducts: [],
+            salesSummary: [],
+            paymentsExpenses: { payments: 0, expenses: 0 },
+          });
+        }
+      }
+    };
+
+    void loadChartData();
+    return () => {
+      cancelled = true;
+    };
+  }, [dateRange.from, dateRange.to, chartRefreshKey]);
 
   const handleDateRangeChange = useCallback((from: string, to: string) => {
+    if (!from || !to || from > to) return;
     setChartData(null);
     setDateRange({ from, to });
+    // Forces a new request even when the selected dates are unchanged.
+    setChartRefreshKey((key) => key + 1);
   }, []);
 
   const toggleCollapse = useCallback((key: string) => {

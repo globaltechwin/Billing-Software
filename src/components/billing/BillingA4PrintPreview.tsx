@@ -172,36 +172,56 @@ export default function BillingA4PrintPreview({
 
   const company = invoice.company;
   const gstMode = invoice.gstMode;
-  const showCgstSgst = (gstMode === "GST_VISIBLE" || gstMode === "GST_ITEM_WISE") && invoice.items.some(i => i.cgstPercentage > 0 || i.sgstPercentage > 0);
-  const showIgst = gstMode === "GST_IGST" || invoice.items.some(i => i.igstPercentage > 0);
+  // With GST shows one combined GST amount; CGST/SGST details are shown only for item-wise mode.
   const isItemWise = gstMode === "GST_ITEM_WISE";
+  const showCgstSgst = isItemWise && invoice.items.some(i => Number(i.cgstPercentage || 0) > 0 || Number(i.sgstPercentage || 0) > 0);
+  const showIgst = gstMode === "GST_IGST" || (isItemWise && invoice.items.some(i => Number(i.igstPercentage || 0) > 0));
+  const showCombinedGst = gstMode === "GST_VISIBLE" || gstMode === "GST_INCLUDED_HIDDEN";
+  const subtotalBeforeDiscount = invoice.items.reduce((sum, item) => sum + Number(item.unitPrice || 0) * Number(item.quantity || 0), 0);
+  const subtotal = Number(invoice.subtotal || 0);
+const discountAmount = Number(invoice.discountAmount || 0);
 
+const discountPercentage =
+  subtotal > 0
+    ? (discountAmount / subtotal) * 100
+    : 0;
+  const discountRatio = subtotalBeforeDiscount > 0 ? Math.min(discountAmount / subtotalBeforeDiscount, 1) : 0;
   let cgstRate = 0, sgstRate = 0, igstRate = 0;
   if (isItemWise && invoice.items.length > 0) {
-    cgstRate = invoice.items[0].cgstPercentage;
-    sgstRate = invoice.items[0].sgstPercentage;
-    igstRate = invoice.items[0].igstPercentage;
-  } else if (showCgstSgst && invoice.gstBreakup) {
-    cgstRate = invoice.subtotal > 0 ? (invoice.gstBreakup.cgst / invoice.subtotal) * 100 : 0;
-    sgstRate = cgstRate;
-  } else if (showIgst && invoice.gstBreakup) {
-    igstRate = invoice.subtotal > 0 ? (invoice.gstBreakup.igst / invoice.subtotal) * 100 : 0;
+    cgstRate = Number(invoice.items[0].cgstPercentage || 0);
+    sgstRate = Number(invoice.items[0].sgstPercentage || 0);
+    igstRate = Number(invoice.items[0].igstPercentage || 0);
   }
 
   const itemsWithTax = invoice.items.map((item, idx) => {
-    const taxableValue = Number(item.unitPrice || 0) * Number(item.quantity || 0);
-    const cgstAmt = showCgstSgst ? Number(item.cgstAmount || 0) : 0;
-    const sgstAmt = showCgstSgst ? Number(item.sgstAmount || 0) : 0;
-    const igstAmt = showIgst ? Number(item.igstAmount || 0) : 0;
-    const totalAmount = taxableValue + cgstAmt + sgstAmt + igstAmt;
-    return { ...item, srNo: idx + 1, taxableValue, cgstAmt, sgstAmt, igstAmt, totalAmount };
+    const originalValue = Number(item.unitPrice || 0) * Number(item.quantity || 0);
+    const discountShare = subtotalBeforeDiscount > 0
+      ? (idx === invoice.items.length - 1
+          ? discountAmount - invoice.items.slice(0, idx).reduce((sum, prior) => sum + (Number(prior.unitPrice || 0) * Number(prior.quantity || 0) * discountRatio), 0)
+          : originalValue * discountRatio)
+      : 0;
+    const taxableValue = Math.max(0, originalValue - discountShare);
+    const rate = Number(item.gstPercentage || 0);
+    const savedCgst = Number(item.cgstAmount || 0);
+    const savedSgst = Number(item.sgstAmount || 0);
+    const savedIgst = Number(item.igstAmount || 0);
+    // Use the saved invoice tax amounts so print previews cannot diverge from
+    // the totals calculated and stored by the invoice API.
+    const cgstAmt = showCgstSgst ? savedCgst : 0;
+    const sgstAmt = showCgstSgst ? savedSgst : 0;
+    const igstAmt = showIgst ? savedIgst : 0;
+    const combinedTax = showCombinedGst ? Number(item.taxAmount || 0) : 0;
+    const totalAmount = Math.round((taxableValue + cgstAmt + sgstAmt + igstAmt + combinedTax + Number.EPSILON) * 100) / 100;
+    return { ...item, srNo: idx + 1, taxableValue, discountShare, cgstAmt, sgstAmt, igstAmt, combinedTax, totalAmount };
   });
 
-  const totalTaxable = itemsWithTax.reduce((s, i) => s + i.taxableValue, 0);
-  const totalCgst = itemsWithTax.reduce((s, i) => s + i.cgstAmt, 0);
-  const totalSgst = itemsWithTax.reduce((s, i) => s + i.sgstAmt, 0);
-  const totalIgst = itemsWithTax.reduce((s, i) => s + i.igstAmt, 0);
-  const totalQty = itemsWithTax.reduce((s, i) => s + i.quantity, 0);
+  const totalTaxable = itemsWithTax.reduce((sum, item) => sum + item.taxableValue, 0);
+  const totalDiscount = itemsWithTax.reduce((sum, item) => sum + item.discountShare, 0);
+  const totalCombinedGst = itemsWithTax.reduce((sum, item) => sum + item.combinedTax, 0);
+  const totalCgst = itemsWithTax.reduce((sum, item) => sum + item.cgstAmt, 0);
+  const totalSgst = itemsWithTax.reduce((sum, item) => sum + item.sgstAmt, 0);
+  const totalIgst = itemsWithTax.reduce((sum, item) => sum + item.igstAmt, 0);
+  const totalQty = itemsWithTax.reduce((sum, item) => sum + Number(item.quantity || 0), 0);
   const grandTotal = Number(invoice.grandTotal || 0);
   const amountInWords = numberToWords(Math.round(grandTotal));
 
@@ -243,8 +263,8 @@ export default function BillingA4PrintPreview({
             @media print {
               body * { visibility: hidden !important; }
               .print-a4, .print-a4 * { visibility: visible !important; }
-              .print-a4 { position: absolute; left: 0; top: 0; width: 100%; }
-              @page { size: A4 portrait; margin: 10mm; }
+              .print-a4 { position: absolute; left: 0; top: 0;  width: 100%; }
+              @page { size: A4 portrait; margin: 5mm; }
             }
             .print-a4 { font-family: 'Segoe UI', Arial, sans-serif; font-size: 11px; color: #000; }
           `}</style>
@@ -254,6 +274,7 @@ export default function BillingA4PrintPreview({
             <table className="w-full" style={{ border: "2px solid #000" }}>
               <tbody>
                 <tr>
+                   
                   <td style={{ width: "120px", padding: "10px", verticalAlign: "middle", border: "1px solid #000" }}>
                     {company.logo ? (
                       <img src={company.logo} alt={company.companyName} style={{ maxWidth: "100px", maxHeight: "100px", display: "block", margin: "0 auto" }} />
@@ -261,18 +282,17 @@ export default function BillingA4PrintPreview({
                       <div style={{ fontSize: "14px", fontWeight: "bold", textAlign: "center" }}>{company.companyName?.substring(0, 3).toUpperCase()}</div>
                     )}
                   </td>
+                  
                   <td style={{ padding: "10px", textAlign: "center", verticalAlign: "middle", border: "1px solid #000" }}>
                     <div style={{ fontSize: "18px", fontWeight: "bold", letterSpacing: "1px" }}>{company.companyName}</div>
-                    <div style={{ fontSize: "10px", marginTop: "2px" }}>{fullAddress}</div>
+                    
                     {company.email && <div style={{ fontSize: "10px", marginTop: "2px" }}>{company.email}</div>}
                     {company.gstNumber && <div style={{ fontSize: "10px", marginTop: "2px", fontWeight: "bold" }}>GSTIN : {company.gstNumber}</div>}
                     {company.panNumber && <div style={{ fontSize: "10px", marginTop: "2px", fontWeight: "bold" }}>PAN No: {company.panNumber}</div>}
-                    {company.phone && <div style={{ fontSize: "10px", marginTop: "2px" }}>LAND LINE : {company.phone}</div>}
+                    {company.phone && <div style={{ fontSize: "10px", marginTop: "2px" }}>PHONE NO : {company.phone}</div>}
                   </td>
                   <td style={{ width: "160px", padding: "10px", textAlign: "right", verticalAlign: "middle", border: "1px solid #000" }}>
-                    <div style={{ fontSize: "10px" }}>Original for Recipient</div>
-                    <div style={{ fontSize: "10px" }}>Duplicate for Transporter</div>
-                    <div style={{ fontSize: "10px" }}>Triplicate for Supplier</div>
+                    <div style={{ fontSize: "10px", marginTop: "2px" }}>{fullAddress}</div>
                   </td>
                 </tr>
               </tbody>
@@ -280,7 +300,7 @@ export default function BillingA4PrintPreview({
 
             {/* TAX INVOICE title */}
             <div style={{ border: "2px solid #000", borderTop: "none", padding: "6px", textAlign: "center", fontWeight: "bold", fontSize: "16px", letterSpacing: "2px" }}>
-              {docType === "QUOTATION" ? "QUOTATION" : "TAX INVOICE"}
+              {docType === "QUOTATION" ? "QUOTATION" : "INVOICE"}
             </div>
 
             {/* Invoice meta row */}
@@ -457,7 +477,8 @@ export default function BillingA4PrintPreview({
                   <td style={{ width: "280px", padding: "6px 10px", borderBottom: "1px solid #000" }}>
                     <table style={{ width: "100%" }}>
                       <tbody>
-                        <tr><td style={{ fontSize: "9px", padding: "1px 0" }}>Total Amount Before Tax :</td><td style={{ fontSize: "9px", padding: "1px 0", textAlign: "right", fontWeight: "bold" }}>₹{fmt(totalTaxable)}</td></tr>
+                        {totalDiscount > 0 && <tr><td style={{ fontSize: "9px", padding: "1px 0" }}>Discount ({discountPercentage.toFixed(2)}%):</td><td style={{ fontSize: "9px", padding: "1px 0", textAlign: "right" }}>−₹{fmt(totalDiscount)}</td></tr>}
+                        {showCombinedGst && <tr><td style={{ fontSize: "9px", padding: "1px 0" }}>GST :</td><td style={{ fontSize: "9px", padding: "1px 0", textAlign: "right" }}>₹{fmt(totalCombinedGst)}</td></tr>}
                         {showCgstSgst && (
                           <>
                             <tr><td style={{ fontSize: "9px", padding: "1px 0" }}>Add : CGST :</td><td style={{ fontSize: "9px", padding: "1px 0", textAlign: "right" }}>₹{fmt(totalCgst)}</td></tr>
@@ -484,12 +505,14 @@ export default function BillingA4PrintPreview({
               <tbody>
                 <tr>
                   <td style={{ width: "50%", padding: "6px 10px", verticalAlign: "top", borderRight: "1px solid #000" }}>
+                    
                     <div style={{ fontSize: "10px", fontWeight: "bold", marginBottom: "4px" }}>Bank Details</div>
                     <div style={{ fontSize: "9px" }}>Account Holder Name : <span style={{ float: "right" }}>{company.bankAccountHolder || company.companyName}</span></div>
                     {company.bankAccountNumber && <div style={{ fontSize: "9px" }}>Bank Account Number : <span style={{ float: "right" }}>{company.bankAccountNumber}</span></div>}
                     {company.bankIfsc && <div style={{ fontSize: "9px" }}>Bank IFSC Code : <span style={{ float: "right" }}>{company.bankIfsc}</span></div>}
                     {company.bankName && <div style={{ fontSize: "9px" }}>Bank Name : <span style={{ float: "right" }}>{company.bankName}</span></div>}
                     {company.bankBranch && <div style={{ fontSize: "9px" }}>Bank Branch Name : <span style={{ float: "right" }}>{company.bankBranch}</span></div>}
+                    
                   </td>
                   <td style={{ width: "50%", padding: "6px 10px", verticalAlign: "top", textAlign: "right" }}>
                     <div style={{ fontSize: "9px", marginTop: "4px" }}>Certified that the particular given above are true</div>
@@ -498,9 +521,12 @@ export default function BillingA4PrintPreview({
                     <div style={{ fontSize: "9px", marginTop: "30px" }}>Authorised Signatory</div>
                   </td>
                 </tr>
+                
+              
+
               </tbody>
             </table>
-
+            
             {/* Terms and Conditions */}
             <div style={{ border: "2px solid #000", borderTop: "none", padding: "6px 10px" }}>
               <div style={{ fontSize: "10px", fontWeight: "bold", marginBottom: "3px" }}>Terms And Conditions</div>
@@ -511,6 +537,7 @@ export default function BillingA4PrintPreview({
                 <li>Bills not paid within the due date will attract interest at 18% p.a.</li>
               </ol>
             </div>
+
           </div>
         </div>
       </div>

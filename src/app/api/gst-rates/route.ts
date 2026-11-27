@@ -1,34 +1,62 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { getCurrentCompanyId } from "@/lib/company-context";
 
 // GET /api/gst-rates — list GST rates (all rates are global, shared across companies)
+
+
 export async function GET() {
   try {
+    const companyId = await getCurrentCompanyId();
+
     const rates = await prisma.gSTMaster.findMany({
-      orderBy: { totalPercentage: "asc" },
-      include: { _count: { select: { products: true } } },
-    });
+  where: {
+    OR: [
+      { isCustom: false },
+      { isCustom: true, companyId },
+    ],
+  },
+  orderBy: { totalPercentage: "asc" },
+});
+
+    const ratesWithProductCount = await Promise.all(
+      rates.map(async (rate) => {
+        const productCount = await prisma.product.count({
+          where: {
+            companyId,
+            gstMasterId: rate.id,
+          },
+        });
+
+        return {
+          id: rate.id,
+          name: rate.name,
+          totalPercentage: rate.totalPercentage,
+          cgstPercentage: rate.cgstPercentage,
+          sgstPercentage: rate.sgstPercentage,
+          igstPercentage: rate.igstPercentage,
+          effectiveFrom: rate.effectiveFrom,
+          isCustom: rate.isCustom,
+          isActive: rate.isActive,
+          productCount,
+        };
+      })
+    );
 
     return NextResponse.json({
       success: true,
-      rates: rates.map((r) => ({
-        id: r.id,
-        name: r.name,
-        totalPercentage: r.totalPercentage,
-        cgstPercentage: r.cgstPercentage,
-        sgstPercentage: r.sgstPercentage,
-        igstPercentage: r.igstPercentage,
-        effectiveFrom: r.effectiveFrom,
-        isCustom: r.isCustom,
-        isActive: r.isActive,
-        productCount: r._count.products,
-      })),
+      rates: ratesWithProductCount,
     });
   } catch (error) {
     console.error("GST rates list error:", error);
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+    return NextResponse.json(
+      { error: "Internal server error" },
+      { status: 500 }
+    );
   }
 }
+
+
 
 // POST /api/gst-rates — create a new GST rate (custom rates only)
 export async function POST(request: NextRequest) {
@@ -43,7 +71,18 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const company = await prisma.company.findFirst({ where: { allowCustomGstRate: true } });
+    const companyId = await getCurrentCompanyId();
+
+const company = await prisma.company.findUnique({
+  where: { id: companyId },
+});
+
+if (!company || !company.allowCustomGstRate) {
+  return NextResponse.json(
+    { error: "Custom GST rates are not allowed for this company" },
+    { status: 403 }
+  );
+}
     if (!company) {
       return NextResponse.json(
         { error: "Custom GST rates are not allowed for this company" },
@@ -73,7 +112,13 @@ export async function POST(request: NextRequest) {
 
     // Check for duplicate name
     const existingByName = await prisma.gSTMaster.findFirst({
-      where: { name },
+      where: {
+        OR: [
+          { isCustom: false },
+          { isCustom: true, companyId },
+        ],
+        name,
+      },
     });
     if (existingByName) {
       return NextResponse.json(
@@ -84,8 +129,15 @@ export async function POST(request: NextRequest) {
 
     // Check for duplicate total percentage
     const existing = await prisma.gSTMaster.findFirst({
-      where: { totalPercentage: total },
+      where: {
+        OR: [
+          { isCustom: false },
+          { isCustom: true, companyId },
+        ],
+        totalPercentage: total,
+      },
     });
+
     if (existing) {
       return NextResponse.json(
         { error: `A GST rate with ${total}% already exists` },
@@ -102,6 +154,7 @@ export async function POST(request: NextRequest) {
         igstPercentage: igst,
         effectiveFrom: effectiveFrom ? new Date(effectiveFrom) : null,
         isCustom: true,
+         companyId,
         isActive: true,
       },
     });
@@ -123,10 +176,22 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ error: "id is required" }, { status: 400 });
     }
 
-    const existing = await prisma.gSTMaster.findUnique({ where: { id } });
-    if (!existing) {
-      return NextResponse.json({ error: "GST rate not found" }, { status: 404 });
-    }
+    const companyId = await getCurrentCompanyId();
+
+const existing = await prisma.gSTMaster.findFirst({
+  where: {
+    id,
+    isCustom: true,
+    companyId,
+  },
+});
+
+if (!existing) {
+  return NextResponse.json(
+    { error: "Custom GST rate not found or you do not have permission to modify it" },
+    { status: 404 }
+  );
+}
 
     const nextName = name !== undefined ? name : existing.name;
     const nextTotal = totalPercentage !== undefined ? parseFloat(totalPercentage) : existing.totalPercentage.toNumber();
@@ -153,8 +218,15 @@ export async function PATCH(request: NextRequest) {
     // Check for duplicate name
     if (nextName !== existing.name) {
       const existingByName = await prisma.gSTMaster.findFirst({
-        where: { name: nextName, NOT: { id } },
-      });
+  where: {
+    name: nextName,
+    NOT: { id },
+    OR: [
+      { isCustom: false },
+      { isCustom: true, companyId },
+    ],
+  },
+});
       if (existingByName) {
         return NextResponse.json(
           { error: `A GST rate with name "${nextName}" already exists` },
@@ -166,8 +238,15 @@ export async function PATCH(request: NextRequest) {
     // Check for duplicate total percentage
     if (nextTotal !== existing.totalPercentage.toNumber()) {
       const existingByTotal = await prisma.gSTMaster.findFirst({
-        where: { totalPercentage: nextTotal, NOT: { id } },
-      });
+  where: {
+    totalPercentage: nextTotal,
+    NOT: { id },
+    OR: [
+      { isCustom: false },
+      { isCustom: true, companyId },
+    ],
+  },
+});
       if (existingByTotal) {
         return NextResponse.json(
           { error: `A GST rate with ${nextTotal}% already exists` },
@@ -200,29 +279,59 @@ export async function DELETE(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const id = parseInt(searchParams.get("id") || "0", 10);
 
-    if (!id) {
-      return NextResponse.json({ error: "id is required" }, { status: 400 });
+    if (!id || !Number.isInteger(id)) {
+      return NextResponse.json(
+        { error: "Valid GST rate id is required" },
+        { status: 400 }
+      );
     }
 
-    const existing = await prisma.gSTMaster.findUnique({ where: { id } });
-    if (!existing) {
-      return NextResponse.json({ error: "GST rate not found" }, { status: 404 });
-    }
+   const companyId = await getCurrentCompanyId();
 
-    // Check if any products use this rate
-    const productCount = await prisma.product.count({ where: { gstMasterId: id } });
+const existing = await prisma.gSTMaster.findFirst({
+  where: {
+    id,
+    isCustom: true,
+    companyId,
+  },
+});
+
+if (!existing) {
+  return NextResponse.json(
+    { error: "Custom GST rate not found or you do not have permission to deactivate it" },
+    { status: 404 }
+  );
+}
+
+    // GST rates are shared globally, so protect every company's products.
+    const productCount = await prisma.product.count({
+  where: {
+    gstMasterId: id,
+    companyId,
+  },
+});
+
     if (productCount > 0) {
       return NextResponse.json(
-        { error: `Cannot delete: ${productCount} product(s) use this GST rate. Reassign them first.` },
+        {
+          error: `Cannot deactivate this GST rate: ${productCount} product(s) across your companies use it. Reassign those products first.`,
+        },
         { status: 409 }
       );
     }
 
-    await prisma.gSTMaster.update({ where: { id }, data: { isActive: false } });
+    await prisma.gSTMaster.update({
+      where: { id },
+      data: { isActive: false },
+    });
 
     return NextResponse.json({ success: true });
   } catch (error) {
     console.error("GST rate delete error:", error);
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+
+    return NextResponse.json(
+      { error: "Internal server error" },
+      { status: 500 }
+    );
   }
 }

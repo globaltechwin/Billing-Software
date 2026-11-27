@@ -2,10 +2,24 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getCompanyContext } from "@/lib/company-context";
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
     const ctx = await getCompanyContext();
-    const companyId = ctx.companyId;
+    const { searchParams } = new URL(request.url);
+    const requestedCompanyId = searchParams.get("companyId");
+    const companyId = requestedCompanyId ? Number(requestedCompanyId) : ctx.companyId;
+    if (!Number.isInteger(companyId) || companyId <= 0) {
+      return NextResponse.json({ error: "Invalid companyId" }, { status: 400 });
+    }
+    if (companyId !== ctx.companyId) {
+      const callerMembership = await prisma.userCompany.findUnique({
+        where: { userId_companyId: { userId: ctx.userId, companyId: ctx.companyId } },
+        include: { role: { select: { name: true } } },
+      });
+      if (callerMembership?.role.name !== "Owner") {
+        return NextResponse.json({ error: "Only an Owner can view another company's settings" }, { status: 403 });
+      }
+    }
 
     const company = await prisma.company.findUnique({
       where: { id: companyId },

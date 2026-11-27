@@ -178,7 +178,11 @@ export default function InvoicePrintPreview({ invoiceId, onClose, showQR = true,
   useEffect(() => {
     if (!invoice || !paymentSettings) return;
     const label = docType === "QUOTATION" ? "Quotation" : "Invoice";
-    const upiUri = `upi://pay?pa=${encodeURIComponent(paymentSettings.upiId)}&pn=${encodeURIComponent(paymentSettings.merchantName)}&am=${Number(invoice.grandTotal).toFixed(2)}&cu=INR&tn=${encodeURIComponent(label + " " + invoice.invoiceNumber)}&tr=${encodeURIComponent(invoice.invoiceNumber)}`;
+    const upiUri = `upi://pay?pa=${encodeURIComponent(paymentSettings.upiId)}
+    &pn=${encodeURIComponent(paymentSettings.merchantName)}
+    &am=${Number(invoice.grandTotal).toFixed(2)}
+    &cu=INR&tn=${encodeURIComponent(label + " " + invoice.invoiceNumber)}
+    &tr=${encodeURIComponent(invoice.invoiceNumber)}`;
     QRCode.toDataURL(upiUri, { width: 160, margin: 1 })
       .then((dataUrl) => setUpiQrDataUrl(dataUrl))
       .catch(() => {});
@@ -186,14 +190,46 @@ export default function InvoicePrintPreview({ invoiceId, onClose, showQR = true,
 
   const previewRef = useRef<HTMLDivElement>(null);
 
-  const handlePrint = useCallback(() => {
-    const el = previewRef.current;
-    if (!el) return;
-    const parent = el.parentElement;
-    document.body.appendChild(el);
+  
+const handlePrint = useCallback(() => {
+  const el = previewRef.current;
+  if (!el) return;
+
+  const parent = el.parentElement;
+  const nextSibling = el.nextSibling;
+
+  let restored = false;
+
+  const restore = () => {
+    if (restored) return;
+    restored = true;
+
+    el.classList.remove("print-invoice-area-active");
+
+    if (parent) {
+      if (nextSibling && nextSibling.parentNode === parent) {
+        parent.insertBefore(el, nextSibling);
+      } else {
+        parent.appendChild(el);
+      }
+    }
+
+    window.removeEventListener("afterprint", restore);
+  };
+
+  el.classList.add("print-invoice-area-active");
+  document.body.appendChild(el);
+
+  window.addEventListener("afterprint", restore, { once: true });
+
+  try {
     window.print();
-    if (parent) parent.appendChild(el);
-  }, []);
+  } catch (error) {
+    restore();
+    console.error("Invoice printing failed:", error);
+  }
+}, []);
+
 
   if (loading) {
     return (
@@ -236,7 +272,7 @@ export default function InvoicePrintPreview({ invoiceId, onClose, showQR = true,
   const isFieldVisible = (key: string) => visibleFields.some((f) => f.fieldKey === key);
 
   const gstMode = invoice.gstMode;
-  const showGSTCols = gstMode === "GST_VISIBLE";
+  const showGSTCols = gstMode === "GST_VISIBLE" || gstMode === "GST_INCLUDED_HIDDEN" || gstMode === "GST_ITEM_WISE";
   const showIGSTCols = gstMode === "GST_IGST";
 
   const logoSizePx = template.logoSize === "SMALL" ? 50 : template.logoSize === "LARGE" ? 90 : 65;
@@ -254,7 +290,7 @@ export default function InvoicePrintPreview({ invoiceId, onClose, showQR = true,
           <button
             onClick={handlePrint}
             className="flex items-center gap-1.5 px-5 py-2.5 bg-amber-500 hover:bg-amber-600 text-white text-sm font-medium rounded-lg transition-colors"
-          >
+          >    
             <Printer size={14} />
             Print
           </button>
@@ -273,8 +309,7 @@ export default function InvoicePrintPreview({ invoiceId, onClose, showQR = true,
         <div ref={previewRef} className="print-invoice-area">
           {/* Receipt Paper */}
           <div
-            className="shadow-2xl mx-auto"
-            style={{ width: "340px", padding: "28px 32px", fontFamily: "'Courier New', Courier, monospace", color: "#111", fontWeight: "500", WebkitFontSmoothing: "antialiased", textRendering: "optimizeLegibility", backgroundColor: "#FAFAF8", border: "1px solid #d1d5db", overflow: "visible", boxSizing: "border-box" }}
+            style={{ width: "280px", padding: "20px 12px", fontFamily: "Arial, Helvetica, sans-serif", color: "#000000", fontWeight: "600", WebkitFontSmoothing: "auto", textRendering: "optimizeSpeed", backgroundColor: "#FAFAF8", border: "1px solid #d1d5db", overflow: "visible" }}
           >
             {/* ═══════ LOGO ═══════ */}
             {(template.showLogo && template.logoUrl) || invoice.company.logo ? (
@@ -299,13 +334,13 @@ export default function InvoicePrintPreview({ invoiceId, onClose, showQR = true,
             )}
 
             {isFieldVisible("address1") && invoice.company.address && (
-              <div className="text-center mt-1 whitespace-pre-line" style={{ ...F(12), color: "#111" }}>
+              <div className="text-center mt-1 whitespace-pre-line" style={{ ...F(12), color: "#000000" }}>
                 {invoice.company.address}
               </div>
             )}
 
             {isFieldVisible("gstNumber") && invoice.company.gstNumber && (
-              <div className="text-center mt-1" style={{ ...F(12), color: "#111" }}>
+              <div className="text-center mt-1" style={{ ...F(12), color: "#000000" }}>
                 {invoice.company.gstNumber}
               </div>
             )}
@@ -357,7 +392,7 @@ export default function InvoicePrintPreview({ invoiceId, onClose, showQR = true,
                     <span className="flex-1 truncate">{item.productName}</span>
                     <span className="w-14 text-center">{item.quantity}</span>
                     <span className="w-18 text-right">
-                      {Number(item.totalAmount).toFixed(2)}
+                      {Number(item.subtotal ?? (Number(item.unitPrice) * Number(item.quantity))).toFixed(2)}
                     </span>
                   </div>
                 ))}
@@ -365,15 +400,9 @@ export default function InvoicePrintPreview({ invoiceId, onClose, showQR = true,
             )}
 
             {/* ═══════ DASHED DIVIDER ═══════ */}
-            <div className="border-t border-dashed my-4" style={{ borderColor: "#666" }} />
-
+            
             {/* ═══════ TOTALS ═══════ */}
             <div style={F(13)}>
-              <div className="flex justify-between py-0.5">
-                <span>Sub Total</span>
-                <span>{Number(invoice.subtotal).toFixed(2)}</span>
-              </div>
-
               {isFieldVisible("discount") && (
                 <div className="flex justify-between py-0.5">
                   <span>Discount</span>
@@ -381,17 +410,7 @@ export default function InvoicePrintPreview({ invoiceId, onClose, showQR = true,
                 </div>
               )}
 
-              {/* Grand Total */}
-              <div className="flex justify-between font-bold mt-2 py-1" style={F(15)}>
-                <span>Grand Total</span>
-                <span>{Number(invoice.grandTotal).toFixed(2)}</span>
-              </div>
-            </div>
-
-            {/* ═══════ DASHED DIVIDER ═══════ */}
-            <div className="border-t border-dashed my-4" style={{ borderColor: "#666" }} />
-
-            {/* ═══════ TAX SUMMARY ═══════ */}
+              {/* ═══════ TAX SUMMARY ═══════ */}
             {showGSTCols && taxAmount > 0 && (
               <div style={F(13)} className="mb-1">
                 {invoice.gstMode === "GST_ITEM_WISE" ? (
@@ -401,8 +420,10 @@ export default function InvoicePrintPreview({ invoiceId, onClose, showQR = true,
                       <span>{taxAmount.toFixed(2)}</span>
                     </div>
                     {(() => {
-                      const totalCgst = invoice.items.reduce((s, i) => s + (i.cgstAmount || 0), 0);
-                      const totalIgst = invoice.items.reduce((s, i) => s + (i.igstAmount || 0), 0);
+                      // API/Prisma numeric values can arrive as strings; normalize before summing.
+                      const totalCgst = invoice.items.reduce((sum, item) => sum + Number(item.cgstAmount ?? 0), 0);
+                      const totalSgst = invoice.items.reduce((sum, item) => sum + Number(item.sgstAmount ?? 0), 0);
+                      const totalIgst = invoice.items.reduce((sum, item) => sum + Number(item.igstAmount ?? 0), 0);
                       return totalIgst > 0 ? (
                         <div className="flex justify-between">
                           <span>  IGST</span>
@@ -416,7 +437,7 @@ export default function InvoicePrintPreview({ invoiceId, onClose, showQR = true,
                           </div>
                           <div className="flex justify-between">
                             <span>  SGST</span>
-                            <span>{invoice.items.reduce((s, i) => s + (i.sgstAmount || 0), 0).toFixed(2)}</span>
+                            <span>{totalSgst.toFixed(2)}</span>
                           </div>
                         </>
                       );
@@ -425,16 +446,8 @@ export default function InvoicePrintPreview({ invoiceId, onClose, showQR = true,
                 ) : (
                   <>
                     <div className="flex justify-between">
-                      <span>Tax (GST)</span>
+                      <span>GST</span>
                       <span>{taxAmount.toFixed(2)}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span>  CGST ({(invoice.gstMode === "GST_IGST" ? 0 : 5).toFixed(1)}%)</span>
-                      <span>{(taxAmount / 2).toFixed(2)}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span>  SGST ({(invoice.gstMode === "GST_IGST" ? 0 : 5).toFixed(1)}%)</span>
-                      <span>{(taxAmount / 2).toFixed(2)}</span>
                     </div>
                   </>
                 )}
@@ -448,6 +461,18 @@ export default function InvoicePrintPreview({ invoiceId, onClose, showQR = true,
                 </div>
               </div>
             )}
+
+              {/* Grand Total */}
+              <div className="flex justify-between font-bold mt-2 py-1" style={F(15)}>
+                <span>Grand Total</span>
+                <span>{Number(invoice.grandTotal).toFixed(2)}</span>
+              </div>
+            </div>
+
+            {/* ═══════ DASHED DIVIDER ═══════ */}
+            <div className="border-t border-dashed my-4" style={{ borderColor: "#666" }} />
+
+            
 
             {/* ═══════ PAYMENT ═══════ */}
             {docType !== "QUOTATION" && isFieldVisible("paymentMode") && (
@@ -473,7 +498,7 @@ export default function InvoicePrintPreview({ invoiceId, onClose, showQR = true,
 
             {/* ═══════ FOOTER ═══════ */}
             {template.footerMessage && (
-              <div className="text-center" style={{ ...F(12), color: "#111" }}>
+              <div className="text-center" style={{ ...F(12), color: "#000000" }}>
                 {template.footerMessage}
               </div>
             )}

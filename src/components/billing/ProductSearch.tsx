@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { ChevronDown, Search } from "lucide-react";
 
 interface ProductSearchProduct {
@@ -27,29 +27,48 @@ export default function ProductSearch({ onAddProduct }: ProductSearchProps) {
   const [loading, setLoading] = useState(true);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    fetch("/api/products")
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.success && data.products) {
-          setProducts(
-            data.products.map((p: ProductSearchProduct) => ({
-              id: p.id,
-              productName: p.productName,
-              productCode: p.productCode ?? null,
-              category: p.category,
-              sellingPrice: Number(p.sellingPrice),
-              currentStock: Number(p.currentStock),
-              barcode: p.barcode,
-              gstApplicable: p.gstApplicable,
-              gstMaster: p.gstMaster,
-            }))
-          );
-        }
-      })
-      .catch(() => {})
-      .finally(() => setLoading(false));
+  const loadProducts = useCallback(async () => {
+    setLoading(true);
+    try {
+      // Always request the current company inventory; do not reuse a cached response.
+      const response = await fetch("/api/products", { cache: "no-store" });
+      if (!response.ok) throw new Error("Failed to load products");
+      const data = await response.json();
+      if (data.success && Array.isArray(data.products)) {
+        setProducts(
+          data.products.map((p: ProductSearchProduct) => ({
+            id: Number(p.id),
+            productName: p.productName,
+            productCode: p.productCode ?? null,
+            category: p.category ?? null,
+            sellingPrice: Number(p.sellingPrice ?? 0),
+            currentStock: Number(p.currentStock ?? 0),
+            barcode: p.barcode ?? null,
+            gstApplicable: p.gstApplicable,
+            gstMaster: p.gstMaster,
+          }))
+        );
+      }
+    } catch (error) {
+      console.error("Billing product search refresh failed:", error);
+    } finally {
+      setLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    void loadProducts();
+
+    // Refresh stock after a bill is saved and when the user returns to this tab.
+    const handleInventoryUpdated = () => void loadProducts();
+    const handleWindowFocus = () => void loadProducts();
+    window.addEventListener("billora:inventory-updated", handleInventoryUpdated);
+    window.addEventListener("focus", handleWindowFocus);
+    return () => {
+      window.removeEventListener("billora:inventory-updated", handleInventoryUpdated);
+      window.removeEventListener("focus", handleWindowFocus);
+    };
+  }, [loadProducts]);
 
   useEffect(() => {
     function handleClick(e: MouseEvent) {
@@ -90,27 +109,36 @@ export default function ProductSearch({ onAddProduct }: ProductSearchProps) {
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
-              setShowDropdown(e.target.value.length > 0);
+              setShowDropdown(true);
             }}
-            onFocus={() => query.length > 0 && setShowDropdown(true)}
+            onFocus={() => setShowDropdown(true)}
             className="w-full border border-gray-300 rounded-lg pl-9 pr-3 py-2.5 text-sm text-gray-700 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500"
           />
         </div>
-        {showDropdown && filtered.length > 0 && (
+        {showDropdown && (
           <div className="absolute top-full left-0 right-0 mt-1 bg-white border border-gray-200 rounded-lg shadow-lg z-10 max-h-60 overflow-y-auto">
-            {filtered.map((product) => (
-              <button
-                key={product.id}
-                onMouseDown={() => handleSelect(product)}
-                disabled={product.currentStock <= 0}
-                className="w-full text-left px-3 py-2 text-sm text-gray-700 hover:bg-purple-50 transition-colors disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-between"
-              >
-                <span>{product.productName}<span className="ml-2 text-xs text-gray-400">{product.productCode || product.barcode || ""}</span></span>
-                <span className="text-xs text-gray-400">
-                  Stock: {product.currentStock}
-                </span>
-              </button>
-            ))}
+            {loading ? (
+              <div className="px-3 py-3 text-sm text-gray-500">Refreshing live products…</div>
+            ) : filtered.length > 0 ? (
+              filtered.map((product) => (
+                <button
+                  key={product.id}
+                  onMouseDown={() => handleSelect(product)}
+                  disabled={product.currentStock <= 0}
+                  className="w-full text-left px-3 py-2 text-sm text-gray-700 hover:bg-purple-50 transition-colors disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-between"
+                >
+                  <span>
+                    {product.productName}
+                    <span className="ml-2 text-xs text-gray-400">{product.productCode || product.barcode || ""}</span>
+                  </span>
+                  <span className="text-xs text-gray-400">
+                    Stock: {product.currentStock <= 0 ? "Out of stock" : product.currentStock}
+                  </span>
+                </button>
+              ))
+            ) : (
+              <div className="px-3 py-3 text-sm text-gray-500">No matching products found.</div>
+            )}
           </div>
         )}
       </div>

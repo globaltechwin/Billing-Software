@@ -5,7 +5,14 @@ import { getCompanyContext } from "@/lib/company-context";
 // GET /api/roles — list all roles
 export async function GET() {
   try {
-    await getCompanyContext();
+    const ctx = await getCompanyContext();
+    const membership = await prisma.userCompany.findUnique({
+      where: { userId_companyId: { userId: ctx.userId, companyId: ctx.companyId } },
+      include: { role: { select: { name: true } } },
+    });
+    if (!membership || !["Owner", "Admin"].includes(membership.role.name)) {
+      return NextResponse.json({ error: "Only an Admin or Owner can view roles for user management" }, { status: 403 });
+    }
 
     const roles = await prisma.role.findMany({
       orderBy: { name: "asc" },

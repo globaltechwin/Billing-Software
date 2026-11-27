@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getCurrentCompanyId, getCurrentUserId } from "@/lib/company-context";
 import { generateCustomerPaymentNumber } from "@/lib/number-generators";
+import { getUserCompanyPermissions } from "@/lib/user-company-permissions";
 
 export async function GET(request: NextRequest) {
   try {
@@ -36,6 +37,9 @@ export async function POST(request: NextRequest) {
   try {
     const companyId = await getCurrentCompanyId();
     const userId = await getCurrentUserId();
+    const permissions = await getUserCompanyPermissions(userId, companyId);
+    if (!permissions) return NextResponse.json({ error: "User is not assigned to this company" }, { status: 403 });
+    if (!permissions.canSettleBill) return NextResponse.json({ error: "You do not have permission to settle bills" }, { status: 403 });
     const body = await request.json();
     const { invoiceId, amount, paymentMethod, referenceNumber, notes } = body;
 

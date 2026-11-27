@@ -36,7 +36,11 @@ describe("GET /api/company/settings", () => {
       id: 6, companyName: "Test Restaurant", gstNumber: "27AABCT1234F1Z5",
     });
     cachedFn("userCompany.findUnique").mockResolvedValue({ role: { name: "Owner" } });
-    const res = await GET();
+    const request = new NextRequest(
+  "http://localhost/api/company/settings"
+);
+
+const res = await GET(request);
     expect(res.status).toBe(200);
     const data = await res.json();
     expect(data.success).toBe(true);

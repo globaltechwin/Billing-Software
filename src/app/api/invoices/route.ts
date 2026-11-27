@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { generateInvoiceNumber } from "@/lib/invoice-number";
 import { getCurrentCompanyId, getCurrentUserId } from "@/lib/company-context";
 import { checkLowStock } from "@/lib/stock-alerts";
+import { getUserCompanyPermissions } from "@/lib/user-company-permissions";
 
 interface InvoiceItemInput {
   productId: number;
@@ -30,9 +31,23 @@ export async function POST(request: NextRequest) {
   try {
     const companyId = await getCurrentCompanyId();
     const userId = await getCurrentUserId();
+    const permissions = await getUserCompanyPermissions(userId, companyId);
+    if (!permissions) return NextResponse.json({ error: "User is not assigned to this company" }, { status: 403 });
 
     const body: InvoiceInput = await request.json();
     const { customerId, items, gstMode, taxRate: clientTaxRate, discountAmount, paymentMode, cashReceived, remarks, branchId, salesPerson } = body;
+    if (Number(body.cashReceived || 0) > 0 && !permissions.canSettleBill) {
+      return NextResponse.json({ error: "You do not have permission to settle bills" }, { status: 403 });
+    }
+    if (permissions.branchId && branchId && Number(branchId) !== permissions.branchId) {
+      return NextResponse.json({ error: "You are not assigned to the selected branch" }, { status: 403 });
+    }
+    const effectiveBranchId = permissions.branchId ?? (branchId ? Number(branchId) : null);
+    if (effectiveBranchId) {
+      const assignedBranch = await prisma.branch.findFirst({ where: { id: effectiveBranchId, companyId, isActive: true }, select: { id: true } });
+      if (!assignedBranch) return NextResponse.json({ error: "Invalid branch for this company" }, { status: 400 });
+    }
+    
 
     if (!items || items.length === 0) {
       return NextResponse.json(
@@ -123,41 +138,78 @@ export async function POST(request: NextRequest) {
       };
     });
 
-    const itemDiscountTotal = discountAmount || 0;
-    const isInterstate = company.gstStateCode && customer?.stateCode
-      ? company.gstStateCode !== customer.stateCode
-      : false;
-
+    // Apply the bill-level discount proportionally before calculating GST.
+    // This keeps the saved invoice totals consistent with the billing page.
+    const itemDiscountTotal = Math.min(
+      Math.max(0, Number(discountAmount || 0)),
+      invoiceSubtotal,
+    );
+    const isNoGst = effectiveGstMode === "NO_GST";
     const isItemWise = effectiveGstMode === "GST_ITEM_WISE";
+    const isInterstate =
+      effectiveGstMode === "GST_IGST" ||
+      Boolean(company.gstStateCode && customer?.stateCode &&
+        company.gstStateCode !== customer.stateCode);
+    let allocatedDiscount = 0;
 
-    for (const item of invoiceItems) {
+    for (let index = 0; index < invoiceItems.length; index += 1) {
+      const item = invoiceItems[index];
       const product = products.find((p) => p.id === item.productId)!;
+      const inputItem = items.find((i) => i.productId === item.productId);
 
-      let rate: number;
-      if (isItemWise) {
-        const clientRate = items.find((i) => i.productId === item.productId)?.gstRate;
-        rate = clientRate ?? (product.gstApplicable !== false ? Number(product.gstMaster.totalPercentage) : 0);
-      } else {
-        rate = clientTaxRate || 0;
+      let rate = 0;
+      if (!isNoGst) {
+        if (isItemWise) {
+          rate = inputItem?.gstRate ??
+            (product.gstApplicable !== false ? Number(product.gstMaster?.totalPercentage || 0) : 0);
+        } else {
+          rate = Number(clientTaxRate || 0);
+        }
       }
 
-      const taxableBase = item.subtotal;
-      const itemTax = Math.round(taxableBase * (rate / 100) * 100) / 100;
+      const discountShare = invoiceSubtotal > 0
+        ? (index === invoiceItems.length - 1
+            ? itemDiscountTotal - allocatedDiscount
+            : Math.round((item.subtotal / invoiceSubtotal) * itemDiscountTotal * 100) / 100)
+        : 0;
+      allocatedDiscount += discountShare;
+      const taxableBase = Math.max(0, item.subtotal - discountShare);
+      const itemTax = Math.round((taxableBase * rate / 100 + Number.EPSILON) * 100) / 100;
 
       item.gstPercentage = rate;
-      item.cgstPercentage = isInterstate ? 0 : rate / 2;
-      item.sgstPercentage = isInterstate ? 0 : rate / 2;
-      item.igstPercentage = isInterstate ? rate : 0;
-      item.cgstAmount = isInterstate ? 0 : Math.round(itemTax / 2 * 100) / 100;
-      item.sgstAmount = isInterstate ? 0 : Math.round(itemTax / 2 * 100) / 100;
-      item.igstAmount = isInterstate ? itemTax : 0;
+      item.cgstPercentage = isNoGst || isInterstate ? 0 : rate / 2;
+      item.sgstPercentage = isNoGst || isInterstate ? 0 : rate / 2;
+      item.igstPercentage = !isNoGst && isInterstate ? rate : 0;
+      item.cgstAmount = isNoGst || isInterstate ? 0 : Math.round((itemTax / 2 + Number.EPSILON) * 100) / 100;
+      item.sgstAmount = isNoGst || isInterstate ? 0 : Math.round((itemTax - item.cgstAmount + Number.EPSILON) * 100) / 100;
+      item.igstAmount = !isNoGst && isInterstate ? itemTax : 0;
       item.taxAmount = item.cgstAmount + item.sgstAmount + item.igstAmount;
-      item.totalAmount = item.subtotal + item.taxAmount;
+      // The line total is discounted taxable value plus tax. POS display uses
+      // the original item subtotal separately when showing the bill discount.
+      item.totalAmount = taxableBase + item.taxAmount;
+    }
+
+    // Match the billing form's whole-bill rounding for flat-rate GST modes.
+    // Item-wise GST intentionally rounds each product's tax independently.
+    if (!isNoGst && !isItemWise && invoiceItems.length > 0) {
+      const rate = Number(clientTaxRate || 0);
+      const discountedSubtotal = Math.max(0, invoiceSubtotal - itemDiscountTotal);
+      const targetTax = Math.round((discountedSubtotal * rate / 100 + Number.EPSILON) * 100) / 100;
+      const currentTax = invoiceItems.reduce((sum, item) => sum + item.taxAmount, 0);
+      const taxDelta = Math.round((targetTax - currentTax + Number.EPSILON) * 100) / 100;
+      const lastItem = invoiceItems[invoiceItems.length - 1];
+      if (isInterstate) {
+        lastItem.igstAmount = Math.max(0, Math.round((lastItem.igstAmount + taxDelta + Number.EPSILON) * 100) / 100);
+      } else {
+        lastItem.sgstAmount = Math.max(0, Math.round((lastItem.sgstAmount + taxDelta + Number.EPSILON) * 100) / 100);
+      }
+      lastItem.taxAmount = lastItem.cgstAmount + lastItem.sgstAmount + lastItem.igstAmount;
+      lastItem.totalAmount = Math.max(0, lastItem.totalAmount + taxDelta);
     }
 
     const invoiceTax = invoiceItems.reduce((sum, item) => sum + item.taxAmount, 0);
 
-    let grandTotal = invoiceSubtotal + invoiceTax - itemDiscountTotal;
+    let grandTotal = invoiceSubtotal - itemDiscountTotal + invoiceTax;
     if (company.roundOffEnabled) {
       grandTotal = Math.round(grandTotal);
     }
@@ -180,7 +232,7 @@ export async function POST(request: NextRequest) {
           companyId,
           customerId: customerId || null,
           createdByUserId: userId,
-          branchId: branchId || null,
+          branchId: effectiveBranchId,
           subtotal: invoiceSubtotal,
           discountAmount: itemDiscountTotal,
           taxAmount: invoiceTax,
@@ -359,6 +411,9 @@ export async function POST(request: NextRequest) {
 export async function GET(request: NextRequest) {
   try {
     const companyId = await getCurrentCompanyId();
+    const userId = await getCurrentUserId();
+    const permissions = await getUserCompanyPermissions(userId, companyId);
+    if (!permissions) return NextResponse.json({ error: "User is not assigned to this company" }, { status: 403 });
 
     const { searchParams } = new URL(request.url);
     const page = Math.max(1, parseInt(searchParams.get("page") || "1", 10));
@@ -374,6 +429,8 @@ export async function GET(request: NextRequest) {
     const sortDirection = searchParams.get("sortDirection") === "asc" ? "asc" : "desc";
 
     const where: Record<string, unknown> = { companyId };
+    if (!permissions.canViewAllBills) where.createdByUserId = userId;
+    if (permissions.branchId) where.branchId = permissions.branchId;
 
     // Soft delete filtering: exclude deleted by default, or show only deleted
     const showDeleted = searchParams.get("showDeleted") === "true";

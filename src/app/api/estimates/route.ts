@@ -7,6 +7,7 @@ interface EstimateItemInput {
   productId: number;
   quantity: number;
   unitPrice: number;
+  gstRate?: number;
 }
 
 interface EstimateInput {
@@ -92,29 +93,59 @@ export async function POST(request: NextRequest) {
       };
     });
 
-    const effectiveDiscount = discountAmount || 0;
-    const rate = clientTaxRate || 0;
-    const isInterstate = company.gstStateCode && customer?.stateCode
-      ? company.gstStateCode !== customer.stateCode
-      : false;
-    const estTax = Math.round((estSubtotal - effectiveDiscount) * (rate / 100) * 100) / 100;
-    const cgstTax = isInterstate ? 0 : estTax / 2;
-    const sgstTax = isInterstate ? 0 : estTax / 2;
-    const igstTax = isInterstate ? estTax : 0;
+    const effectiveDiscount = Math.min(Math.max(0, Number(discountAmount || 0)), estSubtotal);
+    const isNoGst = effectiveGstMode === "NO_GST";
+    const isItemWise = effectiveGstMode === "GST_ITEM_WISE";
+    const isInterstate =
+      effectiveGstMode === "GST_IGST" ||
+      Boolean(company.gstStateCode && customer?.stateCode &&
+        company.gstStateCode !== customer.stateCode);
+    let allocatedDiscount = 0;
 
-    for (const item of estimateItems) {
-      const itemShare = estSubtotal > 0 ? item.subtotal / estSubtotal : 0;
+    for (let index = 0; index < estimateItems.length; index += 1) {
+      const item = estimateItems[index];
+      const inputItem = items.find((candidate) => candidate.productId === item.productId);
+      const product = products.find((candidate) => candidate.id === item.productId)!;
+      const rate = isNoGst
+        ? 0
+        : isItemWise
+          ? Number(inputItem?.gstRate ?? (product.gstApplicable !== false ? product.gstMaster?.totalPercentage || 0 : 0))
+          : Number(clientTaxRate || 0);
+      const discountShare = estSubtotal > 0
+        ? (index === estimateItems.length - 1
+            ? effectiveDiscount - allocatedDiscount
+            : Math.round((item.subtotal / estSubtotal) * effectiveDiscount * 100) / 100)
+        : 0;
+      allocatedDiscount += discountShare;
+      const taxableBase = Math.max(0, item.subtotal - discountShare);
+      const itemTax = Math.round((taxableBase * rate / 100 + Number.EPSILON) * 100) / 100;
+
       item.gstPercentage = rate;
-      item.cgstPercentage = isInterstate ? 0 : rate / 2;
-      item.sgstPercentage = isInterstate ? 0 : rate / 2;
-      item.igstPercentage = isInterstate ? rate : 0;
-      item.cgstAmount = Math.round(cgstTax * itemShare * 100) / 100;
-      item.sgstAmount = Math.round(sgstTax * itemShare * 100) / 100;
-      item.igstAmount = Math.round(igstTax * itemShare * 100) / 100;
+      item.cgstPercentage = isNoGst || isInterstate ? 0 : rate / 2;
+      item.sgstPercentage = isNoGst || isInterstate ? 0 : rate / 2;
+      item.igstPercentage = !isNoGst && isInterstate ? rate : 0;
+      item.cgstAmount = isNoGst || isInterstate ? 0 : Math.round((itemTax / 2 + Number.EPSILON) * 100) / 100;
+      item.sgstAmount = isNoGst || isInterstate ? 0 : Math.round((itemTax - item.cgstAmount + Number.EPSILON) * 100) / 100;
+      item.igstAmount = !isNoGst && isInterstate ? itemTax : 0;
       item.taxAmount = item.cgstAmount + item.sgstAmount + item.igstAmount;
-      item.totalAmount = item.subtotal + item.taxAmount;
+      item.totalAmount = taxableBase + item.taxAmount;
     }
 
+    if (!isNoGst && !isItemWise && estimateItems.length > 0) {
+      const targetTax = Math.round(((estSubtotal - effectiveDiscount) * Number(clientTaxRate || 0) / 100 + Number.EPSILON) * 100) / 100;
+      const currentTax = estimateItems.reduce((sum, item) => sum + item.taxAmount, 0);
+      const taxDelta = Math.round((targetTax - currentTax + Number.EPSILON) * 100) / 100;
+      const lastItem = estimateItems[estimateItems.length - 1];
+      if (isInterstate) {
+        lastItem.igstAmount = Math.max(0, Math.round((lastItem.igstAmount + taxDelta + Number.EPSILON) * 100) / 100);
+      } else {
+        lastItem.sgstAmount = Math.max(0, Math.round((lastItem.sgstAmount + taxDelta + Number.EPSILON) * 100) / 100);
+      }
+      lastItem.taxAmount = lastItem.cgstAmount + lastItem.sgstAmount + lastItem.igstAmount;
+      lastItem.totalAmount = Math.max(0, lastItem.totalAmount + taxDelta);
+    }
+
+    const estTax = estimateItems.reduce((sum, item) => sum + item.taxAmount, 0);
     let grandTotal = estSubtotal - effectiveDiscount + estTax;
     if (company.roundOffEnabled) {
       grandTotal = Math.round(grandTotal);
