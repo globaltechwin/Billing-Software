@@ -4,6 +4,7 @@ import { generateInvoiceNumber } from "@/lib/invoice-number";
 import { getCurrentCompanyId, getCurrentUserId } from "@/lib/company-context";
 import { checkLowStock } from "@/lib/stock-alerts";
 import { getUserCompanyPermissions } from "@/lib/user-company-permissions";
+import { isInvoiceBillFormat } from "@/lib/invoice-bill-format";
 
 interface InvoiceItemInput {
   productId: number;
@@ -25,6 +26,7 @@ interface InvoiceInput {
   remarks?: string;
   branchId?: number;
   salesPerson?: string;
+  billFormat?: string;
 }
 
 export async function POST(request: NextRequest) {
@@ -35,7 +37,10 @@ export async function POST(request: NextRequest) {
     if (!permissions) return NextResponse.json({ error: "User is not assigned to this company" }, { status: 403 });
 
     const body: InvoiceInput = await request.json();
-    const { customerId, items, gstMode, taxRate: clientTaxRate, discountAmount, paymentMode, cashReceived, remarks, branchId, salesPerson } = body;
+    const { customerId, items, gstMode, taxRate: clientTaxRate, discountAmount, paymentMode, cashReceived, remarks, branchId, salesPerson, billFormat } = body;
+    if (billFormat !== undefined && !isInvoiceBillFormat(billFormat)) {
+      return NextResponse.json({ error: "Unsupported bill format" }, { status: 400 });
+    }
     if (Number(body.cashReceived || 0) > 0 && !permissions.canSettleBill) {
       return NextResponse.json({ error: "You do not have permission to settle bills" }, { status: 403 });
     }
@@ -237,6 +242,7 @@ export async function POST(request: NextRequest) {
           discountAmount: itemDiscountTotal,
           taxAmount: invoiceTax,
           grandTotal,
+          billFormat: billFormat || "INVOICE",
           gstMode: effectiveGstMode,
           paymentStatus,
           invoiceStatus: "COMPLETED",
@@ -344,6 +350,7 @@ export async function POST(request: NextRequest) {
         id: invoice.id,
         invoiceNumber: invoice.invoiceNumber,
         invoiceDate: invoice.invoiceDate,
+        billFormat: invoice.billFormat,
         subtotal: invoice.subtotal,
         discountAmount: invoice.discountAmount,
         taxAmount: invoice.taxAmount,
@@ -495,6 +502,7 @@ export async function GET(request: NextRequest) {
       id: inv.id,
       invoiceNumber: inv.invoiceNumber,
       invoiceDate: inv.invoiceDate,
+      billFormat: inv.billFormat,
       customerName: inv.customer?.customerName || "Walk-in",
       customerPhone: inv.customer?.phone || "",
       gstMode: inv.gstMode,

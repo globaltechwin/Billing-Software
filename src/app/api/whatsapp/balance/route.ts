@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { getCurrentCompanyId, getCurrentUserId } from "@/lib/company-context";
+import { getCurrentCompanyId } from "@/lib/company-context";
 
-export async function GET(request: NextRequest) {
+export async function GET() {
   try {
     const companyId = await getCurrentCompanyId();
 
@@ -52,7 +52,6 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const companyId = await getCurrentCompanyId();
-    const userId = await getCurrentUserId();
     const body = await request.json();
     const { amount, description } = body;
 

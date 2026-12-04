@@ -65,7 +65,7 @@ export default function ProductionOutListPage() {
       );
     }
     return data;
-  }, [showData, searchQuery]);
+  }, [showData, records, searchQuery]);
 
   const totalPages = Math.ceil(filteredData.length / entriesPerPage);
   const startIndex = (currentPage - 1) * entriesPerPage;

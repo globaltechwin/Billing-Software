@@ -23,7 +23,7 @@ export default function StockAuditPage() {
   const [showSuccess, setShowSuccess] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [, setLoading] = useState(true);
 
   // Header fields
   const [auditNo, setAuditNo] = useState("SA-000001 (Auto)");
@@ -425,7 +425,7 @@ export default function StockAuditPage() {
                     </td>
                   </tr>
                 ) : (
-                  auditItems.map((item, index) => {
+                  auditItems.map((item) => {
                     const diff = getDifference(item);
                     const isExcess = diff !== null && diff > 0;
                     const isShortage = diff !== null && diff < 0;

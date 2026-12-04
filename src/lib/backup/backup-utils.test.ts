@@ -31,12 +31,12 @@ describe("formatFileSize", () => {
 
 describe("getBackupFilePath", () => {
   it("builds correct path", () => {
-    const result = getBackupFilePath(6, "backup.sql");
+    const result = getBackupFilePath(6, "backup.sql").replace(/\\/g, "/");
     expect(result).toContain("storage/backups/6/backup.sql");
   });
 
   it("handles different company IDs", () => {
-    const result = getBackupFilePath(99, "test.sql.gz");
+    const result = getBackupFilePath(99, "test.sql.gz").replace(/\\/g, "/");
     expect(result).toContain("99/test.sql.gz");
   });
 });

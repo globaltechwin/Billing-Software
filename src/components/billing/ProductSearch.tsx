@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef } from "react";
 import { ChevronDown, Search } from "lucide-react";
 
 interface ProductSearchProduct {
@@ -27,16 +27,16 @@ export default function ProductSearch({ onAddProduct }: ProductSearchProps) {
   const [loading, setLoading] = useState(true);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
-  const loadProducts = useCallback(async () => {
-    setLoading(true);
-    try {
-      // Always request the current company inventory; do not reuse a cached response.
-      const response = await fetch("/api/products", { cache: "no-store" });
-      if (!response.ok) throw new Error("Failed to load products");
-      const data = await response.json();
-      if (data.success && Array.isArray(data.products)) {
-        setProducts(
-          data.products.map((p: ProductSearchProduct) => ({
+  useEffect(() => {
+    let active = true;
+
+    const refreshProducts = async () => {
+      try {
+        const response = await fetch("/api/products", { cache: "no-store" });
+        if (!response.ok) throw new Error("Failed to load products");
+        const data = await response.json();
+        if (active && data.success && Array.isArray(data.products)) {
+          setProducts(data.products.map((p: ProductSearchProduct) => ({
             id: Number(p.id),
             productName: p.productName,
             productCode: p.productCode ?? null,
@@ -46,29 +46,26 @@ export default function ProductSearch({ onAddProduct }: ProductSearchProps) {
             barcode: p.barcode ?? null,
             gstApplicable: p.gstApplicable,
             gstMaster: p.gstMaster,
-          }))
-        );
+          })));
+        }
+      } catch (error) {
+        if (active) console.error("Billing product search refresh failed:", error);
+      } finally {
+        if (active) setLoading(false);
       }
-    } catch (error) {
-      console.error("Billing product search refresh failed:", error);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+    };
 
-  useEffect(() => {
-    void loadProducts();
-
-    // Refresh stock after a bill is saved and when the user returns to this tab.
-    const handleInventoryUpdated = () => void loadProducts();
-    const handleWindowFocus = () => void loadProducts();
+    void refreshProducts();
+    const handleInventoryUpdated = () => void refreshProducts();
+    const handleWindowFocus = () => void refreshProducts();
     window.addEventListener("billora:inventory-updated", handleInventoryUpdated);
     window.addEventListener("focus", handleWindowFocus);
     return () => {
+      active = false;
       window.removeEventListener("billora:inventory-updated", handleInventoryUpdated);
       window.removeEventListener("focus", handleWindowFocus);
     };
-  }, [loadProducts]);
+  }, []);
 
   useEffect(() => {
     function handleClick(e: MouseEvent) {

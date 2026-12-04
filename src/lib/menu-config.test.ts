@@ -1,12 +1,14 @@
 // @vitest-environment node
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect } from "vitest";
 import { flattenMenuPaths, ALL_MENU_ITEMS } from "./menu-config";
 
 describe("flattenMenuPaths", () => {
   it("returns all leaf paths", () => {
     const paths = flattenMenuPaths();
     expect(paths).toContain("/dashboard");
-    expect(paths).toContain("/billing");
+    expect(paths).toContain("/billing/billing");
+    expect(paths).toContain("/billing/touch-pos");
+    expect(paths).not.toContain("/billing");
     expect(paths).toContain("/view-bill/bill-list");
     expect(paths).toContain("/inventory/indent-request");
     expect(paths).toContain("/reports/sales");

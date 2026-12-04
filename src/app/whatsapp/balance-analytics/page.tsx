@@ -31,7 +31,7 @@ export default function BalanceAnalyticsPage() {
   const [customAmount, setCustomAmount] = useState("");
   const [balance, setBalance] = useState<BalanceData | null>(null);
   const [messageLog, setMessageLog] = useState<MessageLog[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [, setLoading] = useState(true);
 
   useEffect(() => {
     async function fetchData() {

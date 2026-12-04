@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { X, Printer, Loader2 } from "lucide-react";
 
@@ -36,7 +37,7 @@ interface InvoiceData {
   paymentMode?: string;
   salesPerson?: string;
   remarks?: string;
-  company: {
+  company?: {
     companyName: string;
     gstNumber: string | null;
     gstStateCode: string | null;
@@ -53,7 +54,7 @@ interface InvoiceData {
     bankIfsc: string | null;
     bankName: string | null;
     bankBranch: string | null;
-  };
+  } | null;
   customer: {
     customerName: string;
     phone: string | null;
@@ -111,13 +112,14 @@ function numberToWords(num: number): string {
 export default function BillingA4PrintPreview({
   invoiceId,
   onClose,
-  showQR = false,
   docType = "INVOICE",
+  recordType = docType === "QUOTATION" ? "ESTIMATE" : "INVOICE",
 }: {
   invoiceId: number;
   onClose: () => void;
   showQR?: boolean;
   docType?: "INVOICE" | "QUOTATION";
+  recordType?: "INVOICE" | "ESTIMATE";
 }) {
   const [invoice, setInvoice] = useState<InvoiceData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -125,7 +127,7 @@ export default function BillingA4PrintPreview({
   const printRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const url = docType === "QUOTATION" ? `/api/estimates/${invoiceId}` : `/api/invoices/${invoiceId}`;
+    const url = recordType === "ESTIMATE" ? `/api/estimates/${invoiceId}` : `/api/invoices/${invoiceId}`;
     fetch(url)
       .then((res) => res.json())
       .then((data) => {
@@ -137,15 +139,31 @@ export default function BillingA4PrintPreview({
       })
       .catch(() => setError("Failed to load invoice"))
       .finally(() => setLoading(false));
-  }, [invoiceId, docType]);
+  }, [invoiceId, recordType]);
 
   const handlePrint = useCallback(() => {
     const el = printRef.current;
     if (!el) return;
     const parent = el.parentElement;
+    const nextSibling = el.nextSibling;
+    let restored = false;
+    const restore = () => {
+      if (restored) return;
+      restored = true;
+      if (parent) {
+        if (nextSibling && nextSibling.parentNode === parent) parent.insertBefore(el, nextSibling);
+        else parent.appendChild(el);
+      }
+      window.removeEventListener("afterprint", restore);
+    };
     document.body.appendChild(el);
-    window.print();
-    if (parent) parent.appendChild(el);
+    window.addEventListener("afterprint", restore, { once: true });
+    try {
+      window.print();
+    } catch (error) {
+      restore();
+      console.error("A4 invoice printing failed:", error);
+    }
   }, []);
 
   if (loading) {
@@ -201,7 +219,6 @@ const discountPercentage =
           : originalValue * discountRatio)
       : 0;
     const taxableValue = Math.max(0, originalValue - discountShare);
-    const rate = Number(item.gstPercentage || 0);
     const savedCgst = Number(item.cgstAmount || 0);
     const savedSgst = Number(item.sgstAmount || 0);
     const savedIgst = Number(item.igstAmount || 0);
@@ -225,19 +242,19 @@ const discountPercentage =
   const grandTotal = Number(invoice.grandTotal || 0);
   const amountInWords = numberToWords(Math.round(grandTotal));
 
-  const fullAddress = [company.address, company.city, company.stateName, company.pincode].filter(Boolean).join(", ");
+  const fullAddress = [company?.address, company?.city, company?.stateName, company?.pincode].filter(Boolean).join(", ");
   const invoiceDate = new Date(invoice.invoiceDate);
   const dateOfSupply = invoiceDate.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
-  const placeOfSupply = [company.city, company.stateName].filter(Boolean).join(", ");
+  const placeOfSupply = [company?.city, company?.stateName].filter(Boolean).join(", ");
   const billedName = invoice.customer?.customerName || "Walk-in Customer";
-  const billedAddr = invoice.customer?.address || company.address || "";
-  const billedGstin = invoice.customer?.gstNumber || company.gstNumber || "URP";
-  const billedState = invoice.customer?.stateName || company.stateName || "";
-  const billedCode = invoice.customer?.stateCode || company.gstStateCode || "";
+  const billedAddr = invoice.customer?.address || company?.address || "";
+  const billedGstin = invoice.customer?.gstNumber || company?.gstNumber || "";
+  const billedState = invoice.customer?.stateName || company?.stateName || "";
+  const billedCode = invoice.customer?.stateCode || company?.gstStateCode || "";
   const shippedName = invoice.customer?.customerName || "Walk-in Customer";
-  const shippedAddr = invoice.customer?.address || company.address || "";
-  const shippedState = invoice.customer?.stateName || company.stateName || "";
-  const shippedCode = invoice.customer?.stateCode || company.gstStateCode || "";
+  const shippedAddr = invoice.customer?.address || company?.address || "";
+  const shippedState = invoice.customer?.stateName || company?.stateName || "";
+  const shippedCode = invoice.customer?.stateCode || company?.gstStateCode || "";
 
   const colCount = showCgstSgst ? 11 : showIgst ? 9 : 7;
 
@@ -276,20 +293,20 @@ const discountPercentage =
                 <tr>
                    
                   <td style={{ width: "120px", padding: "10px", verticalAlign: "middle", border: "1px solid #000" }}>
-                    {company.logo ? (
-                      <img src={company.logo} alt={company.companyName} style={{ maxWidth: "100px", maxHeight: "100px", display: "block", margin: "0 auto" }} />
+                    {company?.logo ? (
+                      <Image src={company.logo} alt={company.companyName} width={100} height={100} unoptimized style={{ maxWidth: "100px", maxHeight: "100px", width: "auto", height: "auto", display: "block", margin: "0 auto", objectFit: "contain" }} />
                     ) : (
-                      <div style={{ fontSize: "14px", fontWeight: "bold", textAlign: "center" }}>{company.companyName?.substring(0, 3).toUpperCase()}</div>
+                      <div style={{ fontSize: "14px", fontWeight: "bold", textAlign: "center" }}>{company?.companyName?.substring(0, 3).toUpperCase()}</div>
                     )}
                   </td>
                   
                   <td style={{ padding: "10px", textAlign: "center", verticalAlign: "middle", border: "1px solid #000" }}>
-                    <div style={{ fontSize: "18px", fontWeight: "bold", letterSpacing: "1px" }}>{company.companyName}</div>
+                    <div style={{ fontSize: "18px", fontWeight: "bold", letterSpacing: "1px" }}>{company?.companyName}</div>
                     
-                    {company.email && <div style={{ fontSize: "10px", marginTop: "2px" }}>{company.email}</div>}
-                    {company.gstNumber && <div style={{ fontSize: "10px", marginTop: "2px", fontWeight: "bold" }}>GSTIN : {company.gstNumber}</div>}
-                    {company.panNumber && <div style={{ fontSize: "10px", marginTop: "2px", fontWeight: "bold" }}>PAN No: {company.panNumber}</div>}
-                    {company.phone && <div style={{ fontSize: "10px", marginTop: "2px" }}>PHONE NO : {company.phone}</div>}
+                    {company?.email && <div style={{ fontSize: "10px", marginTop: "2px" }}>{company.email}</div>}
+                    {company?.gstNumber && <div style={{ fontSize: "10px", marginTop: "2px", fontWeight: "bold" }}>GSTIN : {company.gstNumber}</div>}
+                    {company?.panNumber && <div style={{ fontSize: "10px", marginTop: "2px", fontWeight: "bold" }}>PAN No: {company.panNumber}</div>}
+                    {company?.phone && <div style={{ fontSize: "10px", marginTop: "2px" }}>PHONE NO : {company.phone}</div>}
                   </td>
                   <td style={{ width: "160px", padding: "10px", textAlign: "right", verticalAlign: "middle", border: "1px solid #000" }}>
                     <div style={{ fontSize: "10px", marginTop: "2px" }}>{fullAddress}</div>
@@ -315,7 +332,7 @@ const discountPercentage =
                         <tr><td style={{ fontSize: "10px", padding: "1px 0" }}>Invoice Date</td><td style={{ fontSize: "10px", padding: "1px 0", textAlign: "right" }}>: {formatDateShort(invoice.invoiceDate)}</td></tr>
                         <tr>
                           <td style={{ fontSize: "10px", padding: "1px 0" }}>State</td>
-                          <td style={{ fontSize: "10px", padding: "1px 0", textAlign: "right" }}>: {company.stateName || ""} &nbsp;&nbsp; State Code : {company.gstStateCode || ""}</td>
+                          <td style={{ fontSize: "10px", padding: "1px 0", textAlign: "right" }}>: {company?.stateName || ""} &nbsp;&nbsp; State Code : {company?.gstStateCode || ""}</td>
                         </tr>
                       </tbody>
                     </table>
@@ -507,17 +524,17 @@ const discountPercentage =
                   <td style={{ width: "50%", padding: "6px 10px", verticalAlign: "top", borderRight: "1px solid #000" }}>
                     
                     <div style={{ fontSize: "10px", fontWeight: "bold", marginBottom: "4px" }}>Bank Details</div>
-                    <div style={{ fontSize: "9px" }}>Account Holder Name : <span style={{ float: "right" }}>{company.bankAccountHolder || company.companyName}</span></div>
-                    {company.bankAccountNumber && <div style={{ fontSize: "9px" }}>Bank Account Number : <span style={{ float: "right" }}>{company.bankAccountNumber}</span></div>}
-                    {company.bankIfsc && <div style={{ fontSize: "9px" }}>Bank IFSC Code : <span style={{ float: "right" }}>{company.bankIfsc}</span></div>}
-                    {company.bankName && <div style={{ fontSize: "9px" }}>Bank Name : <span style={{ float: "right" }}>{company.bankName}</span></div>}
-                    {company.bankBranch && <div style={{ fontSize: "9px" }}>Bank Branch Name : <span style={{ float: "right" }}>{company.bankBranch}</span></div>}
+                    {company?.bankAccountHolder && <div style={{ fontSize: "9px" }}>Account Holder Name : <span style={{ float: "right" }}>{company.bankAccountHolder}</span></div>}
+                    {company?.bankAccountNumber && <div style={{ fontSize: "9px" }}>Bank Account Number : <span style={{ float: "right" }}>{company.bankAccountNumber}</span></div>}
+                    {company?.bankIfsc && <div style={{ fontSize: "9px" }}>Bank IFSC Code : <span style={{ float: "right" }}>{company.bankIfsc}</span></div>}
+                    {company?.bankName && <div style={{ fontSize: "9px" }}>Bank Name : <span style={{ float: "right" }}>{company.bankName}</span></div>}
+                    {company?.bankBranch && <div style={{ fontSize: "9px" }}>Bank Branch Name : <span style={{ float: "right" }}>{company.bankBranch}</span></div>}
                     
                   </td>
                   <td style={{ width: "50%", padding: "6px 10px", verticalAlign: "top", textAlign: "right" }}>
                     <div style={{ fontSize: "9px", marginTop: "4px" }}>Certified that the particular given above are true</div>
                     <div style={{ fontSize: "9px" }}>and correct</div>
-                    <div style={{ fontSize: "10px", fontWeight: "bold", marginTop: "12px" }}>For, {company.companyName}</div>
+                    <div style={{ fontSize: "10px", fontWeight: "bold", marginTop: "12px" }}>For, {company?.companyName}</div>
                     <div style={{ fontSize: "9px", marginTop: "30px" }}>Authorised Signatory</div>
                   </td>
                 </tr>

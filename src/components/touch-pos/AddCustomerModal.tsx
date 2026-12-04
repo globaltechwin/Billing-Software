@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from "react";
 import { X } from "lucide-react";
 
 export interface CustomerData {
+  id?: number;
   mobile: string;
   name: string;
   address: string;
@@ -17,6 +18,7 @@ interface AddCustomerModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSave: (customer: CustomerData) => void;
+  attenders?: { id: number; name: string }[];
 }
 
 const INITIAL_STATE: CustomerData = {
@@ -33,6 +35,7 @@ export default function AddCustomerModal({
   isOpen,
   onClose,
   onSave,
+  attenders = [],
 }: AddCustomerModalProps) {
   const [form, setForm] = useState<CustomerData>(INITIAL_STATE);
   const [errors, setErrors] = useState<Partial<Record<keyof CustomerData, string>>>({});
@@ -185,8 +188,9 @@ export default function AddCustomerModal({
               className="border border-gray-200 text-sm px-3 py-2 rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500 text-gray-600"
             >
               <option value="">Select</option>
-              <option value="attender1">Attender 1</option>
-              <option value="attender2">Attender 2</option>
+              {attenders.map((attender) => (
+                <option key={attender.id} value={attender.name}>{attender.name}</option>
+              ))}
             </select>
           </div>
 

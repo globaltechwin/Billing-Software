@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { ALL_MENU_ITEMS } from "@/lib/menu-config";
 
@@ -82,7 +83,6 @@ export default function UserCreationPage() {
   const [selectedCompanyId, setSelectedCompanyId] = useState<string>("");
   const [isNewCompany, setIsNewCompany] = useState(false);
   const [isOwner, setIsOwner] = useState(false);
-  const [currentCompanyId, setCurrentCompanyId] = useState<number | null>(null);
   const [users, setUsers] = useState<UserRow[]>([]);
   const [loading, setLoading] = useState(false);
 
@@ -123,14 +123,23 @@ export default function UserCreationPage() {
       })
       .catch(() => console.error("Failed to fetch roles"));
 
-    fetchUsers();
+    (async () => {
+      try {
+        const res = await fetch("/api/users");
+        const data = await res.json();
+        if (!cancelled && data.success) setUsers(data.users);
+      } catch {
+        if (!cancelled) console.error("Failed to fetch users");
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
 
     fetch("/api/company/settings")
       .then((res) => res.json())
       .then((data) => {
         if (cancelled || !data.success) return;
         setIsOwner(data.role === "Owner");
-        setCurrentCompanyId(data.settings.id);
         setSelectedCompanyId(String(data.settings.id));
       })
       .catch(() => console.error("Failed to load active company settings"));
@@ -150,18 +159,9 @@ export default function UserCreationPage() {
   // A brand-new company intentionally starts with empty master lists and an auto-created Head Office.
   useEffect(() => {
     let cancelled = false;
-    setBranch("");
-    if (isNewCompany) {
-      setBranches([]);
-      setAvailableTableTypes([]);
-      setAvailableProductCategories([]);
-      setAvailableOrderTypes([]);
-      const adminRole = roles.find((r) => r.name === "Admin");
-      if (adminRole) setRole(String(adminRole.id));
-      return () => { cancelled = true; };
-    }
-    if (!selectedCompanyId) {
-      setBranches([]);
+    // New-company form state is reset in the user action that opens it.
+    // This effect only loads data for an existing, selected company.
+    if (isNewCompany || !selectedCompanyId) {
       return () => { cancelled = true; };
     }
 
@@ -200,7 +200,7 @@ export default function UserCreationPage() {
       });
 
     return () => { cancelled = true; };
-  }, [selectedCompanyId, isNewCompany, roles]);
+  }, [selectedCompanyId, isNewCompany]);
 
   const filteredUsers = users.filter((u) => {
     if (!searchQuery) return true;
@@ -394,18 +394,6 @@ export default function UserCreationPage() {
     }
   };
 
-  const toggleListSelection = (
-    item: string,
-    list: string[],
-    setList: (v: string[]) => void
-  ) => {
-    if (list.includes(item)) {
-      setList(list.filter((i) => i !== item));
-    } else {
-      setList([...list, item]);
-    }
-  };
-
   const uploadFile = async (file: File) => {
     if (!file.type.startsWith("image/")) {
       alert("Only image files are allowed");
@@ -418,7 +406,7 @@ export default function UserCreationPage() {
     setUploading(true);
     try {
       const dataUrl = await new Promise<string>((resolve, reject) => {
-        const img = new Image();
+        const img = new window.Image();
         img.onload = () => {
           const canvas = document.createElement("canvas");
           const MAX = 300;
@@ -588,14 +576,23 @@ export default function UserCreationPage() {
               <div className="flex-1 flex items-center gap-2">
                 {isOwner ? (
                   <>
-                    <select value={selectedCompanyId} onChange={(e) => setSelectedCompanyId(e.target.value)}
+                    <select value={selectedCompanyId} onChange={(e) => { setBranch(""); setSelectedCompanyId(e.target.value); }}
                       className="flex-1 px-3 py-1.5 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
                       <option value="">-- Select Company --</option>
                       {companies.map((c) => (
                         <option key={c.id} value={c.id}>{c.companyName}</option>
                       ))}
                     </select>
-                    <button type="button" onClick={() => { setIsNewCompany(true); const adminRole = roles.find((r) => r.name === "Admin"); if (adminRole) setRole(String(adminRole.id)); setBranch(""); }}
+                    <button type="button" onClick={() => {
+                        setIsNewCompany(true);
+                        const adminRole = roles.find((r) => r.name === "Admin");
+                        if (adminRole) setRole(String(adminRole.id));
+                        setBranch("");
+                        setBranches([]);
+                        setAvailableTableTypes([]);
+                        setAvailableProductCategories([]);
+                        setAvailableOrderTypes([]);
+                      }}
                       className="text-xs text-blue-600 hover:text-blue-800 whitespace-nowrap underline">
                       + New
                     </button>
@@ -781,7 +778,7 @@ export default function UserCreationPage() {
                     {uploading ? (
                       <div className="w-6 h-6 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
                     ) : profileImageUrl ? (
-                      <img src={profileImageUrl} alt="Profile" className="w-full h-full object-cover rounded-lg" />
+                      <Image src={profileImageUrl} alt="Profile" width={160} height={160} unoptimized className="w-full h-full object-cover rounded-lg" />
                     ) : (
                       <>
                         <svg className="w-8 h-8 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
@@ -875,7 +872,7 @@ export default function UserCreationPage() {
                     <td className="px-4 py-3 text-center">
                       <div className="w-8 h-8 rounded-full border border-gray-200 overflow-hidden bg-gray-100 flex items-center justify-center mx-auto">
                         {row.profileImage ? (
-                          <img src={row.profileImage} alt="" className="w-full h-full object-cover" onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }} />
+                          <Image src={row.profileImage} alt="" width={32} height={32} unoptimized className="w-full h-full object-cover" onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none"; }} />
                         ) : (
                           <span className="text-xs text-gray-400">—</span>
                         )}

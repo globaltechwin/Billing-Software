@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { useState, useRef, useCallback, useEffect } from "react";
 import { Plus, Trash2, Printer, RotateCcw, Save } from "lucide-react";
 
@@ -149,7 +150,6 @@ export default function A5InvoiceTemplatePage() {
 
   const subtotal = formItems.reduce((sum, i) => sum + i.amount, 0);
   const discountAmt = formDiscountType === "%" ? subtotal * (Number(formDiscount) / 100) : Number(formDiscount);
-  const taxableAmt = subtotal - discountAmt;
   const taxRateVal = Number(formTaxRate);
   const halfRate = taxRateVal / 2;
 
@@ -562,7 +562,7 @@ export default function A5InvoiceTemplatePage() {
                   <tr>
                     <td style={{ width: "120px", padding: "10px", verticalAlign: "middle", border: "1px solid #000" }}>
                       {company?.logo ? (
-                        <img src={company.logo} alt={company.companyName} style={{ maxWidth: "100px", maxHeight: "100px", display: "block", margin: "0 auto" }} />
+                        <Image src={company.logo} alt={company.companyName} width={100} height={100} unoptimized style={{ maxWidth: "100px", maxHeight: "100px", width: "auto", height: "auto", display: "block", margin: "0 auto", objectFit: "contain" }} />
                       ) : (
                         <div style={{ fontSize: "14px", fontWeight: "bold", textAlign: "center" }}>{company?.companyName?.substring(0, 3).toUpperCase() || "CO."}</div>
                       )}

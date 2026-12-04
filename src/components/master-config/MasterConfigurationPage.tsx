@@ -128,7 +128,8 @@ export default function MasterConfigurationPage() {
     if (!settings) return;
     setSaving(true);
     try {
-      const { logo: _logo, ...patchData } = settings;
+      const { logo, ...patchData } = settings;
+      void logo;
       const res = await fetch("/api/company/settings", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },

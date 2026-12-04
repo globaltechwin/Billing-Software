@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 
 type Product = {
@@ -13,6 +13,10 @@ type Product = {
   sellingPrice?: number | string | null;
   currentStock?: number | string | null;
 };
+
+const subscribeToNothing = () => () => {};
+const getClientSnapshot = () => true;
+const getServerSnapshot = () => false;
 
 type ProductApiResponse = {
   success?: boolean;
@@ -37,17 +41,14 @@ export default function InvoiceProductCodeSearch({
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState("");
-  const [mounted, setMounted] = useState(false);
+  const mounted = useSyncExternalStore(subscribeToNothing, getClientSnapshot, getServerSnapshot);
   const [popup, setPopup] = useState({ left: 0, top: 0, width: 280 });
   const root = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const popupRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => setMounted(true), []);
-
   useEffect(() => {
     let active = true;
-    setLoading(true);
     fetch("/api/products", { cache: "no-store" })
       .then(async (response) => {
         const payload = (await response.json()) as ProductApiResponse;
@@ -144,11 +145,13 @@ export default function InvoiceProductCodeSearch({
         placeholder={placeholder}
         autoComplete="off"
         role="combobox"
+        aria-controls="product-code-suggestions"
         aria-expanded={open && matches.length > 0}
       />
       {mounted && open && value.trim() && createPortal(
         <div
           ref={popupRef}
+          id="product-code-suggestions"
           className="rounded-md border border-gray-300 bg-white shadow-xl"
           style={{
             position: "fixed",

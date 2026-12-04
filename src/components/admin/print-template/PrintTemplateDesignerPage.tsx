@@ -1,13 +1,12 @@
 "use client";
 
+import Image from "next/image";
 import { useState, useEffect, useCallback, useRef } from "react";
 import {
   Plus,
-  Save,
   Trash2,
   GripVertical,
   Upload,
-  Star,
 } from "lucide-react";
 
 interface TemplateField {
@@ -106,7 +105,6 @@ export default function PrintTemplateDesignerPage() {
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const activeTemplate = templates.find((t) => t.id === activeTemplateId);
 
   const fetchTemplates = useCallback(async () => {
     try {
@@ -556,9 +554,12 @@ export default function PrintTemplateDesignerPage() {
                   <div
                     className={`mb-2 ${logoAlignment === "CENTER" ? "text-center" : logoAlignment === "RIGHT" ? "text-right" : "text-left"}`}
                   >
-                    <img
+                    <Image
                       src={logoUrl}
                       alt="Logo"
+                      width={logoSizePx}
+                      height={100}
+                      unoptimized
                       style={{ width: `${logoSizePx}px`, height: "auto" }}
                       className={`inline-block ${logoAlignment === "CENTER" ? "mx-auto" : ""}`}
                     />

@@ -1,12 +1,7 @@
 "use client";
 
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo } from "react";
 import { ChevronUp, Settings, X } from "lucide-react";
-
-interface Branch {
-  id: number;
-  branchName: string;
-}
 
 interface WastageRecord {
   id: string;
@@ -39,17 +34,6 @@ export default function WastageListPage() {
   const [currentPage, setCurrentPage] = useState(1);
   const [showData, setShowData] = useState(false);
   const [records, setRecords] = useState<WastageRecord[]>([]);
-  const [branches, setBranches] = useState<Branch[]>([]);
-
-  useEffect(() => {
-    fetch("/api/branches")
-      .then((r) => r.json())
-      .then((d) => {
-        if (d.success) setBranches(d.branches);
-      })
-      .catch(() => {});
-  }, []);
-
   const filteredData = useMemo(() => {
     let data = showData ? records : [];
     if (branch) {
@@ -65,7 +49,7 @@ export default function WastageListPage() {
       );
     }
     return data;
-  }, [showData, branch, searchQuery]);
+  }, [showData, branch, records, searchQuery]);
 
   const totalPages = Math.ceil(filteredData.length / entriesPerPage);
   const startIndex = (currentPage - 1) * entriesPerPage;

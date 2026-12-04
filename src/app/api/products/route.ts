@@ -74,11 +74,26 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "HSN/SAC code is required for this company" }, { status: 400 });
     }
 
+    const parsedGstMasterId = Number(gstMasterId);
+    if (!Number.isInteger(parsedGstMasterId) || parsedGstMasterId <= 0) {
+      return NextResponse.json({ error: "Valid gstMasterId is required" }, { status: 400 });
+    }
+
     const gstMaster = await prisma.gSTMaster.findFirst({
-      where: { id: gstMasterId },
+      where: {
+        id: parsedGstMasterId,
+        isActive: true,
+        OR: [
+          { isCustom: false },
+          { isCustom: true, companyId },
+        ],
+      },
     });
     if (!gstMaster) {
-      return NextResponse.json({ error: "GST rate not found" }, { status: 404 });
+      return NextResponse.json(
+        { error: "GST rate not found, inactive, or unavailable to your company" },
+        { status: 404 }
+      );
     }
 
     const product = await prisma.product.create({
@@ -91,7 +106,7 @@ export async function POST(request: NextRequest) {
         unit: unit || "NOS",
         purchasePrice: purchasePrice || 0,
         sellingPrice: sellingPrice || 0,
-        gstMasterId,
+        gstMasterId: gstMaster.id,
         gstApplicable: gstApplicable !== false,
         barcode: barcode || null,
         hsnCode: hsnCode || null,
@@ -132,6 +147,33 @@ export async function PUT(request: NextRequest) {
       if (company?.defaultHsnRequired) {
         return NextResponse.json({ error: "HSN/SAC code is required for this company" }, { status: 400 });
       }
+    }
+
+    if (updateData.gstMasterId !== undefined) {
+      const parsedGstMasterId = Number(updateData.gstMasterId);
+      if (!Number.isInteger(parsedGstMasterId) || parsedGstMasterId <= 0) {
+        return NextResponse.json({ error: "Valid gstMasterId is required" }, { status: 400 });
+      }
+
+      const gstMaster = await prisma.gSTMaster.findFirst({
+        where: {
+          id: parsedGstMasterId,
+          isActive: true,
+          OR: [
+            { isCustom: false },
+            { isCustom: true, companyId },
+          ],
+        },
+      });
+
+      if (!gstMaster) {
+        return NextResponse.json(
+          { error: "GST rate not found, inactive, or unavailable to your company" },
+          { status: 400 }
+        );
+      }
+
+      updateData.gstMasterId = gstMaster.id;
     }
 
     const product = await prisma.product.update({

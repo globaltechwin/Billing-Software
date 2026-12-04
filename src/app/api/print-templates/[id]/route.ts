@@ -55,7 +55,7 @@ export async function PUT(
     const body = await request.json();
     const { templateName, templateType, useDynamicPrint, showLogo, logoUrl, logoSize, logoAlignment, footerMessage, isDefault, fields } = body;
 
-    const template = await prisma.$transaction(async (tx) => {
+    await prisma.$transaction(async (tx) => {
       if (isDefault) {
         await tx.printTemplate.updateMany({
           where: { companyId, templateType: templateType || existing.templateType, id: { not: templateId } },

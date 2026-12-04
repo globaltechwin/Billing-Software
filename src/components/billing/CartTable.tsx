@@ -50,7 +50,6 @@ export default function CartTable({
   billGstRate = 0,
 }: CartTableProps) {
   const isA4 = billType === "A4_BILL";
-  const isA5 = billType === "A5_BILL";
   const isIGST = perItemGst
     ? items.some((item) => { const g = (item as CartItemGST).gst; return g && g.igstPercentage > 0 && g.cgstPercentage === 0; })
     : gstMode === "WITH_IGST";
@@ -107,7 +106,6 @@ export default function CartTable({
               {items.map((item, idx) => {
                 const gstItem = item as CartItemGST;
                 const taxableVal = item.price * item.qty;
-                const effectiveGstPct = perItemGst ? (gstItem.gst?.gstPercentage || 0) : billGstRate;
                 const cgstPct = perItemGst ? (gstItem.gst?.cgstPercentage || 0) : (isIGST ? 0 : billGstRate / 2);
                 const sgstPct = perItemGst ? (gstItem.gst?.sgstPercentage || 0) : (isIGST ? 0 : billGstRate / 2);
                 const igstPct = perItemGst ? (gstItem.gst?.igstPercentage || 0) : (isIGST ? billGstRate : 0);

@@ -92,15 +92,6 @@ export default function WastagePage() {
     setShowProductDropdown(false);
   };
 
-  const handleAddProduct = () => {
-    if (!productSearch) return;
-    const match = products.find(
-      (p) => p.productName.toLowerCase() === productSearch.toLowerCase()
-    );
-    if (match) {
-      handleProductSelect(match);
-    }
-  };
 
   const handleWastageQuantityChange = (id: string, qty: number) => {
     if (qty < 0) return;

@@ -1,0 +1,14 @@
+Billora lint warning fixes
+
+Apply: extract this ZIP into C:\projects\Billing-Software and merge/replace the included files.
+
+Then run in PowerShell:
+  npm run lint
+  npm run build
+  npm test
+
+The patch addresses the reported unused-code warnings, React Hook dependencies, combobox ARIA attributes, and image optimization warnings. It retains existing database-backed API calls and live-data loading paths.
+
+The accounting invoice number generator keeps its existing global sequence behavior; its companyId argument remains for caller compatibility. The print-template detail API route was recreated from the code supplied in chat and only its unused transaction-result variable was removed.
+
+Validation note: dependency installation timed out in the patching environment, so no fresh lint/build/test result is claimed for this ZIP. Run the commands above locally before deployment. If lint reports remaining warnings, share the new output for a targeted follow-up.

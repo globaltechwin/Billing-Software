@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { X, Printer, Loader2 } from "lucide-react";
 import QRCode from "qrcode";
@@ -62,7 +63,7 @@ interface InvoiceData {
   paymentMode?: string;
   salesPerson?: string;
   remarks?: string;
-  company: {
+  company?: {
     companyName: string;
     gstNumber: string | null;
     gstStateCode: string | null;
@@ -71,7 +72,7 @@ interface InvoiceData {
     phone: string | null;
     email: string | null;
     logo: string | null;
-  };
+  } | null;
   customer: {
     customerName: string;
     phone: string | null;
@@ -104,6 +105,7 @@ interface InvoicePrintPreviewProps {
   onClose: () => void;
   showQR?: boolean;
   docType?: "INVOICE" | "QUOTATION";
+  recordType?: "INVOICE" | "ESTIMATE";
 }
 
 function formatDate(dateStr: string): string {
@@ -118,7 +120,13 @@ function formatDate(dateStr: string): string {
   return `${day}/${month}/${year} ${String(hours).padStart(2, "0")}:${minutes} ${ampm}`;
 }
 
-export default function InvoicePrintPreview({ invoiceId, onClose, showQR = true, docType = "INVOICE" }: InvoicePrintPreviewProps) {
+export default function InvoicePrintPreview({
+  invoiceId,
+  onClose,
+  showQR = true,
+  docType = "INVOICE",
+  recordType = docType === "QUOTATION" ? "ESTIMATE" : "INVOICE",
+}: InvoicePrintPreviewProps) {
   const [invoice, setInvoice] = useState<InvoiceData | null>(null);
   const [template, setTemplate] = useState<PrintTemplate | null>(null);
   const [loading, setLoading] = useState(true);
@@ -128,7 +136,7 @@ export default function InvoicePrintPreview({ invoiceId, onClose, showQR = true,
   useEffect(() => {
     async function load() {
       try {
-        const dataUrl = docType === "QUOTATION"
+        const dataUrl = recordType === "ESTIMATE"
           ? `/api/estimates/${invoiceId}`
           : `/api/invoices/${invoiceId}`;
         const [invRes, tplRes, psRes] = await Promise.all([
@@ -173,7 +181,7 @@ export default function InvoicePrintPreview({ invoiceId, onClose, showQR = true,
       }
     }
     load();
-  }, [invoiceId, docType]);
+  }, [invoiceId, recordType]);
 
   useEffect(() => {
     if (!invoice || !paymentSettings) return;
@@ -312,14 +320,17 @@ const handlePrint = useCallback(() => {
             style={{ width: "280px", padding: "20px 12px", fontFamily: "Arial, Helvetica, sans-serif", color: "#000000", fontWeight: "600", WebkitFontSmoothing: "auto", textRendering: "optimizeSpeed", backgroundColor: "#FAFAF8", border: "1px solid #d1d5db", overflow: "visible" }}
           >
             {/* ═══════ LOGO ═══════ */}
-            {(template.showLogo && template.logoUrl) || invoice.company.logo ? (
+            {(template.showLogo && template.logoUrl) || invoice.company?.logo ? (
               <div className={`mb-3 ${
                 template.logoAlignment === "CENTER" ? "text-center" :
                 template.logoAlignment === "RIGHT" ? "text-right" : "text-left"
               }`}>
-                <img
-                  src={template.showLogo && template.logoUrl ? template.logoUrl : invoice.company.logo!}
+                <Image
+                  src={template.showLogo && template.logoUrl ? template.logoUrl : invoice.company?.logo || ""}
                   alt="Logo"
+                  width={logoSizePx}
+                  height={100}
+                  unoptimized
                   style={{ width: `${logoSizePx}px`, height: "auto" }}
                   className={`inline-block ${template.logoAlignment === "CENTER" ? "mx-auto" : ""}`}
                 />
@@ -329,19 +340,19 @@ const handlePrint = useCallback(() => {
             {/* ═══════ HEADER: All Centered ═══════ */}
             {isFieldVisible("branchName") && (
               <div className="text-center" style={{ ...F(18), fontWeight: "700" }}>
-                <span>{invoice.company.companyName}</span>
+                <span>{invoice.company?.companyName}</span>
               </div>
             )}
 
-            {isFieldVisible("address1") && invoice.company.address && (
+            {isFieldVisible("address1") && invoice.company?.address && (
               <div className="text-center mt-1 whitespace-pre-line" style={{ ...F(12), color: "#000000" }}>
-                {invoice.company.address}
+                {invoice.company?.address}
               </div>
             )}
 
-            {isFieldVisible("gstNumber") && invoice.company.gstNumber && (
+            {isFieldVisible("gstNumber") && invoice.company?.gstNumber && (
               <div className="text-center mt-1" style={{ ...F(12), color: "#000000" }}>
-                {invoice.company.gstNumber}
+                {invoice.company?.gstNumber}
               </div>
             )}
 
@@ -485,7 +496,7 @@ const handlePrint = useCallback(() => {
             {docType !== "QUOTATION" && showQR && paymentSettings && upiQrDataUrl && (
               <div className="mt-3 mb-2 flex flex-col items-center text-center">
                 <div className="font-semibold mb-1" style={F(13)}>Scan & Pay using any UPI App</div>
-                <img src={upiQrDataUrl} alt="UPI QR Code" style={{ width: "140px", height: "140px" }} />
+                <Image src={upiQrDataUrl} alt="UPI QR Code" width={140} height={140} unoptimized style={{ width: "140px", height: "140px" }} />
                 <div className="mt-1.5" style={F(11)}>
                   <div>UPI ID: {paymentSettings.upiId}</div>
                   <div className="font-bold mt-0.5">Amount: ₹{Number(invoice.grandTotal).toFixed(2)}</div>

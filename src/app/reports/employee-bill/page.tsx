@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ChevronUp, ChevronDown, Settings, X, Download, Search } from "lucide-react";
+import { ChevronUp, ChevronDown, Settings, X } from "lucide-react";
 
 interface EmployeeBillRow {
   id: string;
@@ -28,7 +28,6 @@ export default function EmployeeBillReportPage() {
   const [session, setSession] = useState("All");
   const [searchQuery, setSearchQuery] = useState("");
   const [showFilters, setShowFilters] = useState(true);
-  const [showReport, setShowReport] = useState(true);
   const [reportData, setReportData] = useState<EmployeeBillRow[]>([]);
   const [hasSearched, setHasSearched] = useState(false);
 

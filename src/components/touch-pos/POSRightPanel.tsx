@@ -20,6 +20,10 @@ interface POSRightPanelProps {
   amountGiven: number;
   selectedPayment: string;
   selectedCustomer: CustomerData | null;
+  attenders: { id: number; name: string }[];
+  selectedAttender: string;
+  splitEnabled: boolean;
+  paymentAmounts: Record<string, number>;
   onDiscPercentChange: (val: number) => void;
   onDiscAmountChange: (val: number) => void;
   onTaxAmountChange: (val: number) => void;
@@ -28,6 +32,8 @@ interface POSRightPanelProps {
   onRemarksChange: (val: string) => void;
   onAmountGivenChange: (val: number) => void;
   onPaymentChange: (val: string) => void;
+  onAttenderChange: (val: string) => void;
+  onPaymentAmountChange: (method: string, amount: number) => void;
   onUpdateQty: (id: number, qty: number) => void;
   onRemove: (id: number) => void;
   onClearCart: () => void;
@@ -52,6 +58,10 @@ export default function POSRightPanel({
   amountGiven,
   selectedPayment,
   selectedCustomer,
+  attenders,
+  selectedAttender,
+  splitEnabled,
+  paymentAmounts,
   onDiscPercentChange,
   onDiscAmountChange,
   onTaxAmountChange,
@@ -60,6 +70,8 @@ export default function POSRightPanel({
   onRemarksChange,
   onAmountGivenChange,
   onPaymentChange,
+  onAttenderChange,
+  onPaymentAmountChange,
   onUpdateQty,
   onRemove,
   onClearCart,
@@ -71,6 +83,8 @@ export default function POSRightPanel({
 }: POSRightPanelProps) {
   const { companyName } = useCompanyBranding();
   const companyColors = getCompanyColors(companyName);
+  // Retain the callback in the component contract for parent compatibility.
+  void onClearCart;
   return (
     <div className="space-y-3">
       {/* Company Name */}
@@ -86,10 +100,15 @@ export default function POSRightPanel({
       {/* Attender & Customer */}
       <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-3">
         <div className="flex items-center gap-2">
-          <select className="flex-1 border border-gray-200 text-sm text-gray-600 px-3 py-2 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500">
-            <option>Select Attender</option>
-            <option>Attender 1</option>
-            <option>Attender 2</option>
+          <select
+            value={selectedAttender}
+            onChange={(e) => onAttenderChange(e.target.value)}
+            className="flex-1 border border-gray-200 text-sm text-gray-600 px-3 py-2 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+          >
+            <option value="">Select Attender</option>
+            {attenders.map((attender) => (
+              <option key={attender.id} value={attender.name}>{attender.name}</option>
+            ))}
           </select>
           {selectedCustomer ? (
             <div className="flex-1 min-w-0">
@@ -202,7 +221,10 @@ export default function POSRightPanel({
             <input
               type="checkbox"
               checked={creditBill}
-              onChange={(e) => onCreditChange(e.target.checked)}
+              onChange={(e) => {
+                onCreditChange(e.target.checked);
+                if (e.target.checked) onComplimentChange(false);
+              }}
               className="w-3.5 h-3.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
             />
             <span className="text-xs text-gray-600">Credit</span>
@@ -211,7 +233,10 @@ export default function POSRightPanel({
             <input
               type="checkbox"
               checked={complimentBill}
-              onChange={(e) => onComplimentChange(e.target.checked)}
+              onChange={(e) => {
+                onComplimentChange(e.target.checked);
+                if (e.target.checked) onCreditChange(false);
+              }}
               className="w-3.5 h-3.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
             />
             <span className="text-xs text-gray-600">Comp.</span>
@@ -241,6 +266,9 @@ export default function POSRightPanel({
             <input
               key={method}
               type="number"
+              value={paymentAmounts[method] || ""}
+              onChange={(e) => onPaymentAmountChange(method, Number(e.target.value))}
+              disabled={!splitEnabled}
               className="border border-gray-200 text-sm px-2 py-1.5 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
               placeholder="0"
             />
@@ -255,12 +283,17 @@ export default function POSRightPanel({
             type="number"
             value={amountGiven || ""}
             onChange={(e) => onAmountGivenChange(Number(e.target.value))}
+            disabled={splitEnabled}
             className="flex-1 border border-gray-200 text-sm px-3 py-2 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
             placeholder="Amt given"
           />
           <div className="flex items-center gap-2">
             <span className="text-sm font-medium text-gray-600">Amount Due</span>
-            <span className="text-lg font-bold text-[#1e293b]">{(total - amountGiven).toFixed(2)}</span>
+            <span className="text-lg font-bold text-[#1e293b]">{(
+              total - (splitEnabled
+                ? Object.values(paymentAmounts).reduce((sum, amount) => sum + (Number(amount) || 0), 0)
+                : amountGiven)
+            ).toFixed(2)}</span>
           </div>
         </div>
       </div>

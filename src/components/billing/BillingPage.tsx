@@ -13,6 +13,7 @@ import BillingActions from "./BillingActions";
 import InvoicePrintPreview from "./InvoicePrintPreview";
 import BillingA4PrintPreview from "./BillingA4PrintPreview";
 import BillingA5PrintPreview from "./BillingA5PrintPreview";
+import { isInvoiceBillFormat } from "@/lib/invoice-bill-format";
 
 export type BillingMode =
   | "WITH_GST"
@@ -42,6 +43,7 @@ export default function BillingPage() {
   const searchParams = useSearchParams();
   const resumeId = searchParams.get("resume");
   const editId = searchParams.get("edit");
+  const [loadedEditId, setLoadedEditId] = useState<string | null>(null);
   const [cart, setCart] = useState<CartItemExtra[]>([]);
   const [discPercent, setDiscPercent] = useState(0);
   const [discAmount, setDiscAmount] = useState(0);
@@ -75,6 +77,7 @@ export default function BillingPage() {
   const [printDocType, setPrintDocType] = useState<"INVOICE" | "QUOTATION">(
     "INVOICE",
   );
+  const [printRecordType, setPrintRecordType] = useState<"INVOICE" | "ESTIMATE">("INVOICE");
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   useEffect(() => {
@@ -179,6 +182,15 @@ export default function BillingPage() {
         }
         if (cancelled) return;
         const invoice = data.invoice;
+        if (invoice.billFormat === "POS_BILL") {
+          router.replace(`/billing/touch-pos?edit=${encodeURIComponent(editId)}`);
+          return;
+        }
+        if (!isInvoiceBillFormat(invoice.billFormat) || invoice.billFormat === "POS_BILL") {
+          alert("This invoice has an unsupported saved bill format and cannot be edited here.");
+          router.replace("/view-bill/bill-list");
+          return;
+        }
         const modeMap: Record<string, BillingMode> = {
           GST_VISIBLE: "WITH_GST",
           GST_INCLUDED_HIDDEN: "WITH_GST_HIDE",
@@ -186,6 +198,7 @@ export default function BillingPage() {
           NO_GST: "WITHOUT_GST",
           GST_ITEM_WISE: "GST_ITEM_WISE",
         };
+        setBillType(invoice.billFormat);
         setBillingMode(modeMap[invoice.gstMode] || "WITH_GST");
         setSelectedCustomer(invoice.customer ? {
           id: invoice.customer.id,
@@ -204,8 +217,8 @@ export default function BillingPage() {
           productGstRate?: number | string; gstPercentage?: number | string;
           cgstPercentage?: number | string; sgstPercentage?: number | string; igstPercentage?: number | string;
           cgstAmount?: number | string; sgstAmount?: number | string; igstAmount?: number | string; taxAmount?: number | string;
-        }, index: number) => ({
-          id: Date.now() + index,
+        }) => ({
+          id: nextId++,
           productId: item.productId,
           name: item.productName,
           price: Number(item.unitPrice || 0),
@@ -233,8 +246,12 @@ export default function BillingPage() {
         setAmountGiven(Number(invoice.cashReceived || 0));
         setComplimentBill(invoice.paymentMode === "COMPLIMENT");
         setCreditBill(invoice.paymentMode === "CREDIT");
+        setLoadedEditId(editId);
       } catch {
-        if (!cancelled) alert("Failed to load invoice for editing");
+        if (!cancelled) {
+          alert("Failed to load invoice for editing");
+          router.replace("/view-bill/bill-list");
+        }
       }
     })();
     return () => { cancelled = true; };
@@ -462,6 +479,7 @@ const total = Math.max(
     paymentMode,
     remarks,
     salesPerson,
+    billType,
   ]);
 
   const handleTableView = useCallback(() => {
@@ -530,6 +548,7 @@ const total = Math.max(
     paymentMode,
     remarks,
     salesPerson,
+    billType,
   ]);
 
   const clearAll = useCallback(() => {
@@ -581,7 +600,8 @@ const total = Math.max(
       if (data.success) {
         if (!editId) window.dispatchEvent(new Event("billora:inventory-updated"));
         setPrintInvoiceId(data.invoice.id);
-        setPrintDocType("INVOICE");
+        setPrintDocType(billType === "QUOTATION" ? "QUOTATION" : "INVOICE");
+        setPrintRecordType("INVOICE");
         if (billType === "A5_BILL") {
           setShowA5PrintPreview(true);
         } else if (billType === "A4_BILL") {
@@ -677,6 +697,7 @@ const total = Math.max(
     gstRate,
     complimentBill,
     creditBill,
+    billType,
     paymentMode,
     amountGiven,
     remarks,
@@ -689,6 +710,10 @@ const total = Math.max(
   ]);
 
   const handleSaveQuotation = useCallback(async () => {
+    if (editId) {
+      await handleSaveBill();
+      return;
+    }
     if (cart.length === 0) return;
     setSaving(true);
     try {
@@ -734,9 +759,16 @@ const total = Math.max(
     gstModeAPI,
     isItemWise,
     clearAll,
+    billType,
+    editId,
+    handleSaveBill,
   ]);
 
   const handlePrintQuotation = useCallback(async () => {
+    if (editId) {
+      await handlePrint();
+      return;
+    }
     if (cart.length === 0) return;
     setSaving(true);
     try {
@@ -765,6 +797,7 @@ const total = Math.max(
       if (data.success) {
         setPrintInvoiceId(data.estimate.id);
         setPrintDocType("QUOTATION");
+        setPrintRecordType("ESTIMATE");
         if (billType === "A5_BILL") {
           setShowA5PrintPreview(true);
         } else if (billType === "A4_BILL") {
@@ -791,6 +824,8 @@ const total = Math.max(
     isItemWise,
     billType,
     clearAll,
+    editId,
+    handlePrint,
   ]);
 
   const handleNoPrint = useCallback(async () => {
@@ -844,6 +879,14 @@ const total = Math.max(
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
   }, [handleTableView, handleHoldBills, handlePrint]);
+
+  if (editId && loadedEditId !== editId) {
+    return (
+      <div className="flex min-h-[50vh] items-center justify-center text-sm text-gray-500">
+        Loading saved bill…
+      </div>
+    );
+  }
 
   return (
     <div className="p-4 sm:p-5">
@@ -1243,6 +1286,7 @@ const total = Math.max(
           }}
           showQR={showQR}
           docType={printDocType}
+          recordType={printRecordType}
         />
       )}
 
@@ -1256,6 +1300,7 @@ const total = Math.max(
           }}
           showQR={showQR}
           docType={printDocType}
+          recordType={printRecordType}
         />
       )}
 
@@ -1269,6 +1314,7 @@ const total = Math.max(
           }}
           showQR={showQR}
           docType={printDocType}
+          recordType={printRecordType}
         />
       )}
     </div>

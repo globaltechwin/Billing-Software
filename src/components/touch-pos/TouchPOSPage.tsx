@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useMemo, useCallback, useEffect } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import TouchPOSTopBar from "./TouchPOSTopBar";
 import POSCategories from "./POSCategories";
 import POSProductGrid from "./POSProductGrid";
@@ -13,6 +13,9 @@ let nextId = 1;
 
 export default function TouchPOSPage() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const editId = searchParams.get("edit");
+  const [loadedEditId, setLoadedEditId] = useState<string | null>(null);
   const [activeCategory, setActiveCategory] = useState("all");
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<{ id: string; name: string }[]>([{ id: "all", name: "All" }]);
@@ -32,6 +35,9 @@ export default function TouchPOSPage() {
   const [showCustomerModal, setShowCustomerModal] = useState(false);
   const [selectedCustomer, setSelectedCustomer] = useState<CustomerData | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [attenders, setAttenders] = useState<{ id: number; name: string }[]>([]);
+  const [selectedAttender, setSelectedAttender] = useState("");
+  const [paymentAmounts, setPaymentAmounts] = useState<Record<string, number>>({});
 
   useEffect(() => {
     let cancelled = false;
@@ -73,7 +79,7 @@ export default function TouchPOSPage() {
         if (!cancelled) {
           setProducts(liveProducts);
           setCategories([{ id: "all", name: "All" }, ...names.map(name => ({ id: name, name }))]);
-          if (activeCategory !== "all" && !names.includes(activeCategory)) setActiveCategory("all");
+          setActiveCategory((current) => current !== "all" && !names.includes(current) ? "all" : current);
         }
       } catch (error) {
         if (!cancelled) setProductsError(error instanceof Error ? error.message : "Could not load live products.");
@@ -86,9 +92,106 @@ export default function TouchPOSPage() {
   }, []);
 
   useEffect(() => {
+    if (!editId || productsLoading) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const response = await fetch(`/api/invoices/${editId}`, { cache: "no-store" });
+        const data = await response.json();
+        if (!response.ok || !data.success || !data.invoice) {
+          throw new Error(data.error || "Could not load this bill for editing.");
+        }
+        const invoice = data.invoice;
+        if (invoice.billFormat !== "POS_BILL") {
+          throw new Error("This bill is not a saved Touch POS bill.");
+        }
+        if (!Array.isArray(invoice.items) || invoice.items.length === 0) {
+          throw new Error("This bill has no items to edit.");
+        }
+        if (cancelled) return;
+
+        const colors = ["bg-amber-100", "bg-green-100", "bg-blue-100", "bg-pink-100", "bg-yellow-100", "bg-purple-100", "bg-red-100", "bg-teal-100"];
+        setCart(invoice.items.map((item: {
+          id: number;
+          productId: number;
+          productName: string;
+          productCode?: string | null;
+          barcode?: string | null;
+          category?: string | null;
+          quantity: number | string;
+          unitPrice: number | string;
+          gstPercentage?: number | string;
+          productGstRate?: number | string;
+        }) => {
+          const currentProduct = products.find((product) => product.id === item.productId);
+          const product: Product = {
+            id: item.productId,
+            name: item.productName || currentProduct?.name || "",
+            productCode: item.productCode ?? currentProduct?.productCode ?? null,
+            barcode: item.barcode ?? currentProduct?.barcode ?? null,
+            price: Number(item.unitPrice),
+            category: item.category || currentProduct?.category || "Uncategorized",
+            gstRate: Number(item.gstPercentage ?? item.productGstRate ?? currentProduct?.gstRate ?? 0),
+            color: currentProduct?.color ?? colors[Math.abs(item.productId) % colors.length],
+          };
+          return { id: nextId++, product, qty: Number(item.quantity) };
+        }));
+        setSelectedCustomer(invoice.customer ? {
+          id: invoice.customer.id,
+          name: invoice.customer.customerName || "",
+          mobile: invoice.customer.phone || "",
+          address: invoice.customer.address || "",
+          landmark: invoice.customer.addressLine2 || "",
+          additionalMobile: "",
+          wallet: "",
+          attender: "",
+        } : null);
+        setDiscAmount(Number(invoice.discountAmount) || 0);
+        setDiscPercent(0);
+        setTaxAmount(Number(invoice.taxAmount) || 0);
+        setRemarks(invoice.remarks || "");
+        setSelectedAttender(invoice.salesPerson || "");
+        const savedPaymentMode = invoice.paymentMode || "CASH";
+        setCreditBill(savedPaymentMode === "CREDIT");
+        setComplimentBill(savedPaymentMode === "COMPLIMENT");
+        setSelectedPayment(
+          savedPaymentMode === "CREDIT" || savedPaymentMode === "COMPLIMENT"
+            ? "CASH"
+            : savedPaymentMode,
+        );
+        setAmountGiven(Number(invoice.cashReceived) || 0);
+        setLoadedEditId(editId);
+      } catch (error) {
+        if (!cancelled) {
+          alert(error instanceof Error ? error.message : "Could not load this bill for editing.");
+          router.replace("/view-bill/bill-list");
+        }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [editId, productsLoading, products, router]);
+
+  useEffect(() => {
     const onChange = () => setIsFullscreen(!!document.fullscreenElement);
     document.addEventListener("fullscreenchange", onChange);
     return () => document.removeEventListener("fullscreenchange", onChange);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/users", { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) return;
+        const data = await response.json();
+        if (!cancelled && data.success && Array.isArray(data.users)) {
+          setAttenders(data.users
+            .filter((user: { isActive?: boolean }) => user.isActive !== false)
+            .map((user: { id: number; name: string }) => ({ id: user.id, name: user.name }))
+            .filter((user: { name: string }) => user.name.trim().length > 0));
+        }
+      })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
   }, []);
 
   const filteredProducts = useMemo(() => {
@@ -105,8 +208,9 @@ export default function TouchPOSPage() {
 
   const total = useMemo(() => {
     const subtotal = cart.reduce((sum, item) => sum + item.product.price * item.qty, 0);
-    return subtotal - discAmount + taxAmount;
-  }, [cart, discAmount, taxAmount]);
+    const discount = discAmount + subtotal * Math.max(0, discPercent) / 100;
+    return Math.max(0, subtotal - discount + taxAmount);
+  }, [cart, discAmount, discPercent, taxAmount]);
 
   const handleAddProduct = useCallback((product: Product) => {
     setCart((prev) => {
@@ -140,7 +244,13 @@ export default function TouchPOSPage() {
     setDiscAmount(0);
     setTaxAmount(0);
     setAmountGiven(0);
+    setPaymentAmounts({});
     setRemarks("");
+    setSelectedCustomer(null);
+    setSelectedAttender("");
+    setCreditBill(false);
+    setComplimentBill(false);
+    setSelectedPayment("CASH");
   }, []);
 
   const handleFullscreen = useCallback(() => {
@@ -155,35 +265,49 @@ export default function TouchPOSPage() {
     router.push("/billing");
   }, [router]);
 
-  const getPaymentMode = () => creditBill ? "CREDIT" : complimentBill ? "COMPLIMENT" : selectedPayment;
-  const getSubtotal = () => cart.reduce((sum, item) => sum + item.product.price * item.qty, 0);
-  const getDiscount = () => Math.max(0, discAmount + getSubtotal() * Math.max(0, discPercent) / 100);
-  const getRemarks = () => [remarks.trim(), selectedCustomer ? `Customer: ${selectedCustomer.name} (${selectedCustomer.mobile})` : ""].filter(Boolean).join(" | ");
+  const getPaymentMode = useCallback(() => creditBill ? "CREDIT" : complimentBill ? "COMPLIMENT" : selectedPayment, [creditBill, complimentBill, selectedPayment]);
+  const getSubtotal = useCallback(() => cart.reduce((sum, item) => sum + item.product.price * item.qty, 0), [cart]);
+  const getDiscount = useCallback(() => {
+    const subtotal = getSubtotal();
+    return Math.min(subtotal, Math.max(0, discAmount + subtotal * Math.max(0, discPercent) / 100));
+  }, [discAmount, discPercent, getSubtotal]);
+  const getRemarks = useCallback(() => remarks.trim(), [remarks]);
 
   const handleSaveInvoice = useCallback(async (printAfterSave: boolean) => {
     if (!cart.length) { alert("Add at least one product before saving the bill."); return; }
     try {
-      const response = await fetch("/api/invoices", {
-        method: "POST",
+      const splitTotal = Object.values(paymentAmounts).reduce((sum, amount) => sum + (Number(amount) || 0), 0);
+      const settledAmount = splitEnabled && splitTotal > 0 ? splitTotal : amountGiven;
+      const response = await fetch(editId ? `/api/invoices/${editId}` : "/api/invoices", {
+        method: editId ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          customerId: selectedCustomer?.id || undefined,
           items: cart.map((item) => ({ productId: item.product.id, quantity: item.qty, unitPrice: item.product.price, discountPercent: 0, gstRate: item.product.gstRate })),
           gstMode: "GST_ITEM_WISE",
+          billFormat: "POS_BILL",
           discountAmount: getDiscount(),
           paymentMode: getPaymentMode(),
-          cashReceived: amountGiven,
+          cashReceived: settledAmount,
+          salesPerson: selectedAttender || undefined,
           remarks: getRemarks(),
         }),
       });
       const data = await response.json();
       if (!response.ok || !data.success) throw new Error(data.error || "Could not save invoice.");
-      if (printAfterSave) window.print();
-      else alert(`Invoice ${data.invoice?.invoiceNumber || ""} saved successfully.`);
+      window.dispatchEvent(new Event("billora:inventory-updated"));
+      if (printAfterSave) {
+        handleClearCart();
+        router.push(`/sales/invoice/print/${data.invoice.id}`);
+        return;
+      }
+      alert(`Invoice ${data.invoice?.invoiceNumber || ""} ${editId ? "updated" : "saved"} successfully.`);
       handleClearCart();
+      if (editId) router.push("/view-bill/bill-list");
     } catch (error) {
       alert(error instanceof Error ? error.message : "Could not save invoice. Your cart has been kept.");
     }
-  }, [cart, discAmount, discPercent, selectedCustomer, remarks, creditBill, complimentBill, selectedPayment, amountGiven, handleClearCart]);
+  }, [cart, paymentAmounts, splitEnabled, amountGiven, selectedCustomer, selectedAttender, handleClearCart, getDiscount, getPaymentMode, getRemarks, router, editId]);
 
   const handlePrint = useCallback(() => { void handleSaveInvoice(true); }, [handleSaveInvoice]);
 
@@ -196,6 +320,7 @@ export default function TouchPOSPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          customerId: selectedCustomer?.id || null,
           customerName: selectedCustomer?.name || null,
           items: cart.map((item) => ({ productId: item.product.id, productName: item.product.name, quantity: item.qty, unitPrice: item.product.price, gstRate: item.product.gstRate })),
           subtotal,
@@ -204,6 +329,7 @@ export default function TouchPOSPage() {
           grandTotal: Math.max(0, subtotal - discountAmount + taxAmount),
           gstMode: "GST_ITEM_WISE",
           paymentMode: getPaymentMode(),
+          salesPerson: selectedAttender || undefined,
           remarks: getRemarks(),
         }),
       });
@@ -214,14 +340,51 @@ export default function TouchPOSPage() {
     } catch (error) {
       alert(error instanceof Error ? error.message : "Could not hold bill. Your cart has been kept.");
     }
-  }, [cart, selectedCustomer, taxAmount, remarks, discAmount, discPercent, creditBill, complimentBill, selectedPayment, handleClearCart]);
+  }, [cart, selectedCustomer, taxAmount, handleClearCart, getDiscount, getPaymentMode, getRemarks, getSubtotal, selectedAttender]);
 
   const handleNoPrint = useCallback(() => { void handleSaveInvoice(false); }, [handleSaveInvoice]);
 
-  const handleSaveCustomer = useCallback((customer: CustomerData) => {
-    setSelectedCustomer(customer);
-    setShowCustomerModal(false);
+  const handleSaveCustomer = useCallback(async (customer: CustomerData) => {
+    try {
+      const existingResponse = await fetch(`/api/customers?mobile=${encodeURIComponent(customer.mobile)}&activeOnly=true`, { cache: "no-store" });
+      const existingData = await existingResponse.json();
+      const existing = existingResponse.ok && Array.isArray(existingData.customers)
+        ? existingData.customers.find((item: { phone?: string }) => item.phone === customer.mobile.replace(/\s+/g, ""))
+        : null;
+
+      let savedCustomer = existing;
+      if (!savedCustomer) {
+        const response = await fetch("/api/customers", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            customerName: customer.name,
+            phone: customer.mobile,
+            alternatePhone: customer.additionalMobile || null,
+            address: customer.address || null,
+            addressLine2: customer.landmark || null,
+            wallet: customer.wallet || 0,
+          }),
+        });
+        const data = await response.json();
+        if (!response.ok || !data.success) throw new Error(data.error || "Could not save customer.");
+        savedCustomer = data.customer;
+      }
+      setSelectedCustomer({ ...customer, id: Number(savedCustomer.id) });
+      setShowCustomerModal(false);
+      if (customer.attender) setSelectedAttender(customer.attender);
+    } catch (error) {
+      alert(error instanceof Error ? error.message : "Could not save customer.");
+    }
   }, []);
+
+  if (editId && loadedEditId !== editId) {
+    return (
+      <div className="flex min-h-[50vh] items-center justify-center text-sm text-gray-500">
+        Loading saved Touch POS bill…
+      </div>
+    );
+  }
 
   return (
     <div className="p-4 sm:p-5">
@@ -273,6 +436,10 @@ export default function TouchPOSPage() {
             amountGiven={amountGiven}
             selectedPayment={selectedPayment}
             selectedCustomer={selectedCustomer}
+            attenders={attenders}
+            selectedAttender={selectedAttender}
+            splitEnabled={splitEnabled}
+            paymentAmounts={paymentAmounts}
             onDiscPercentChange={setDiscPercent}
             onDiscAmountChange={setDiscAmount}
             onTaxAmountChange={setTaxAmount}
@@ -281,6 +448,8 @@ export default function TouchPOSPage() {
             onRemarksChange={setRemarks}
             onAmountGivenChange={setAmountGiven}
             onPaymentChange={setSelectedPayment}
+            onAttenderChange={setSelectedAttender}
+            onPaymentAmountChange={(method, amount) => setPaymentAmounts((current) => ({ ...current, [method]: amount }))}
             onUpdateQty={handleUpdateQty}
             onRemove={handleRemove}
             onClearCart={handleClearCart}
@@ -298,6 +467,7 @@ export default function TouchPOSPage() {
         isOpen={showCustomerModal}
         onClose={() => setShowCustomerModal(false)}
         onSave={handleSaveCustomer}
+        attenders={attenders}
       />
     </div>
   );

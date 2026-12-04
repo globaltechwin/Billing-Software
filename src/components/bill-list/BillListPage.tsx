@@ -23,6 +23,10 @@ import LastBillPanel from "./LastBillPanel";
 import InvoicePrintPreview from "@/components/billing/InvoicePrintPreview";
 import BillingA4PrintPreview from "@/components/billing/BillingA4PrintPreview";
 import BillingA5PrintPreview from "@/components/billing/BillingA5PrintPreview";
+import {
+  isInvoiceBillFormat,
+  type InvoiceBillFormat,
+} from "@/lib/invoice-bill-format";
 
 interface InvoiceRow {
   id: number;
@@ -31,7 +35,7 @@ interface InvoiceRow {
   customerName: string;
   customerPhone: string;
   gstMode: string;
-  billFormat?: "INVOICE" | "A4_BILL" | "A5_BILL";
+  billFormat: string;
   paymentMode: string;
   subtotal: number;
   discountAmount: number;
@@ -122,13 +126,28 @@ export default function BillListPage() {
   const [showOnlyDues, setShowOnlyDues] = useState(false);
 
   const [printInvoiceId, setPrintInvoiceId] = useState<number | null>(null);
-  const [printBillFormat, setPrintBillFormat] = useState<"INVOICE" | "A4_BILL" | "A5_BILL">("INVOICE");
+  const [printBillFormat, setPrintBillFormat] = useState<InvoiceBillFormat>("INVOICE");
 
   const openInvoicePrint = useCallback((invoiceId: number) => {
     const row = invoices.find((invoice) => invoice.id === invoiceId);
-    setPrintBillFormat(row?.billFormat === "A4_BILL" || row?.billFormat === "A5_BILL" ? row.billFormat : "INVOICE");
+    if (!row || !isInvoiceBillFormat(row.billFormat)) {
+      alert("This bill has an unsupported saved format and cannot be printed from this view.");
+      return;
+    }
+    setPrintBillFormat(row.billFormat);
     setPrintInvoiceId(invoiceId);
   }, [invoices]);
+
+  const handleEditBill = useCallback((invoice: InvoiceRow) => {
+    if (!isInvoiceBillFormat(invoice.billFormat)) {
+      alert("This bill has an unsupported saved format and cannot be edited.");
+      return;
+    }
+    const path = invoice.billFormat === "POS_BILL"
+      ? "/billing/touch-pos"
+      : "/billing/billing";
+    router.push(`${path}?edit=${invoice.id}`);
+  }, [router]);
   const [viewInvoice, setViewInvoice] = useState<InvoiceRow | null>(null);
   const [actionMenuId, setActionMenuId] = useState<number | null>(null);
   const [actionMenuPosition, setActionMenuPosition] = useState<{ top: number; left: number } | null>(null);
@@ -714,7 +733,7 @@ export default function BillListPage() {
                                       <button onClick={() => {
                                         setActionMenuId(null);
                                         setActionMenuPosition(null);
-                                        router.push(`/billing/billing?edit=${inv.id}`);
+                                        handleEditBill(inv);
                                       }} className="w-full flex items-center gap-2 px-3 py-2 text-sm text-gray-700 hover:bg-purple-50">
                                         <Pencil size={14} className="text-purple-500" />
                                         Edit Bill
@@ -1045,10 +1064,12 @@ export default function BillListPage() {
           onClose={() => setPrintInvoiceId(null)}
         />
       )}
-      {printInvoiceId && printBillFormat === "INVOICE" && (
+      {printInvoiceId && (printBillFormat === "INVOICE" || printBillFormat === "QUOTATION" || printBillFormat === "POS_BILL") && (
         <InvoicePrintPreview
           invoiceId={printInvoiceId}
           onClose={() => setPrintInvoiceId(null)}
+          docType={printBillFormat === "QUOTATION" ? "QUOTATION" : "INVOICE"}
+          recordType="INVOICE"
         />
       )}
 

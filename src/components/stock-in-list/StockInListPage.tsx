@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { Maximize2, Settings, X, Loader2, Printer } from "lucide-react";
 import { StockInRecord } from "./data";
@@ -67,7 +67,7 @@ export default function StockInListPage() {
     }
   };
 
-  const fetchStockIns = async () => {
+  const fetchStockIns = useCallback(async () => {
     try {
       setLoading(true);
       const res = await fetch("/api/goods-receipts");
@@ -123,12 +123,12 @@ export default function StockInListPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchStockIns();
-  }, []);
+  }, [fetchStockIns]);
 
   // Unique vendors and statuses from data
   const vendorList = [...new Set(stockIns.map((r) => r.vendorName))].sort();

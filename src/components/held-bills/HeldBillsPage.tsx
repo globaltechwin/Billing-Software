@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
-import { Search, Trash2, RotateCcw, Loader2, AlertTriangle, X } from "lucide-react";
+import { Search, Trash2, RotateCcw, Loader2 } from "lucide-react";
 
 interface HeldBillItem {
   id: number;

@@ -24,7 +24,6 @@ export default function EstimatePage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [entriesPerPage, setEntriesPerPage] = useState(50);
   const [currentPage, setCurrentPage] = useState(1);
-  const [showData, setShowData] = useState(false);
 
   const fetchEstimates = useCallback(async () => {
     setLoading(true);

@@ -196,6 +196,7 @@ export async function POST(request: NextRequest) {
         creditDays: parseInt(body.creditDays, 10) || 0,
         priceList: body.priceList?.trim() || null,
         remarks: body.remarks?.trim() || null,
+        wallet: parseFloat(body.wallet) || 0,
         isActive: body.isActive !== false,
         createdByUserId: userId,
         updatedByUserId: userId,
@@ -261,6 +262,7 @@ export async function PATCH(request: NextRequest) {
 
     if (updateData.creditLimit !== undefined) updateData.creditLimit = parseFloat(updateData.creditLimit) || 0;
     if (updateData.creditDays !== undefined) updateData.creditDays = parseInt(updateData.creditDays, 10) || 0;
+    if (updateData.wallet !== undefined) updateData.wallet = parseFloat(updateData.wallet) || 0;
     updateData.updatedByUserId = userId;
 
     const customer = await prisma.customer.update({

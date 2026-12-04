@@ -6,7 +6,7 @@ import { getCompanyContext } from "@/lib/company-context";
 // GET /api/users — list users based on role visibility
 // - Owner (superadmin): sees ALL users across ALL companies
 // - Admin / other roles: sees only users in their own company (excluding superadmin/Owner)
-export async function GET(request: NextRequest) {
+export async function GET() {
   try {
     const ctx = await getCompanyContext();
 

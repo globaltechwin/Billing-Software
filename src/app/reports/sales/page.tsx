@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useMemo } from "react";
-import { Search } from "lucide-react";
 
 interface BillRow {
   id: string;
@@ -48,8 +47,6 @@ const DEFAULT_TOTALS: SummaryTotals = {
   cancelled: 0, runningOrder: 0, creditBills: 0, delivery: 0,
 };
 
-const inputClass =
-  "w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500";
 
 function SummaryCard({ label, value, borderColor }: { label: string; value: string; borderColor: string }) {
   return (
@@ -77,7 +74,6 @@ export default function SalesReportPage() {
   const [currentPage, setCurrentPage] = useState(1);
   const [reportData, setReportData] = useState<BillRow[]>([]);
   const [summaryTotals, setSummaryTotals] = useState<SummaryTotals>(DEFAULT_TOTALS);
-  const [hasSearched, setHasSearched] = useState(false);
 
   const filteredData = useMemo(() => {
     let data = reportData;
@@ -102,7 +98,6 @@ export default function SalesReportPage() {
   const totals = summaryTotals;
 
   const handleView = async () => {
-    setHasSearched(true);
     setCurrentPage(1);
     try {
       const params = new URLSearchParams({
@@ -163,7 +158,6 @@ export default function SalesReportPage() {
     setSearchQuery("");
     setReportData([]);
     setSummaryTotals(DEFAULT_TOTALS);
-    setHasSearched(false);
     setCurrentPage(1);
   };
 

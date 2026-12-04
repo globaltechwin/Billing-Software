@@ -16,7 +16,7 @@ const CATEGORY_COLORS = [
   "bg-gradient-to-br from-pink-500 to-pink-400",
 ];
 
-export default function POSCategories({ categories, activeCategory, onCategoryChange }: POSCategoriesProps) {
+export default function POSCategories({ categories, onCategoryChange }: POSCategoriesProps) {
   return (
     <div className="flex gap-4 flex-wrap">
       {categories.map((cat, index) => (

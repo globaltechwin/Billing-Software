@@ -29,7 +29,6 @@ export interface GSTResult {
 export function calculateGST(input: GSTInput): GSTResult {
   const { companyStateCode, customerStateCode, productPrice, gstMaster } = input;
 
-  const totalPct = Number(gstMaster.totalPercentage);
   const cgstPct = Number(gstMaster.cgstPercentage);
   const sgstPct = Number(gstMaster.sgstPercentage);
   const igstPct = Number(gstMaster.igstPercentage);

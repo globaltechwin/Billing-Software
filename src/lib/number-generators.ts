@@ -148,6 +148,8 @@ export async function generateQuoteNumber(companyId: number): Promise<string> {
 }
 
 export async function generateAccountingInvoiceNumber(companyId: number): Promise<string> {
+  // Invoice numbering is currently global; keep the parameter for caller compatibility.
+  void companyId;
   const lastRecord = await prisma.accountingInvoice.findFirst({
     orderBy: { id: "desc" },
     select: { invoiceNumber: true },
